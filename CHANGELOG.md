@@ -3,7 +3,11 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## Unreleased
+## 0.6.7 (2026-12-01)
+
+An example with another coarse-grained model of proteins, OPEP8, with folded domains and disordered regions
+(`examples/opep/opep8.py`), and a section of the user guide on particles held in place by a harmonic restraint.
+The C++ code of the plugin is that of version 0.6.0, apart from comments: the results of the plugin are the same.
 
 ### Examples
 - `examples/opep/opep8.py`: the OPEP8 coarse-grained model of proteins, one particle per residue, with folded
@@ -17,6 +21,7 @@ versions the API may still change.
   on its position, added before the `LBMForce`. It still exchanges the drag with the fluid and holds it like a fixed
   point. A zero mass keeps a particle fixed only if it is not coupled, and the fluid then flows through it. The
   troubleshooting entry on massless particles points there.
+- `examples/README.md`, the tutorial and the README describe the OPEP8 example.
 
 ## 0.6.6 (2026-11-11)
 
