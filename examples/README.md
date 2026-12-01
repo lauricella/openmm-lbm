@@ -499,15 +499,15 @@ python $EX/opep/opep8.py --pdb protein_opep.pdb --domains protein.domains --step
   of the nonbonded terms before and after the minimization, then step, potential energy and temperature every
   `--report` steps; `--dcd` writes the trajectory. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps (water
   at 310 K), lattice spacing 0.5 nm, time step 10 fs, box 20 nm.
-- **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for SOD1 the
-  nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
+- **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
+  dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
 - **Functions.** `side_chain_beads()`, `write_beads()`, `residue_types()`, `chain_bonds()`, `elastic_network()`,
   `pair_parameters()`, `nonbonded_force()` and `create_system()` can be used in other scripts. `create_system()`
   puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2.
 
 For example, SOD1 from the coarse-grained file of the COCOMO2 examples, held by an elastic network over the whole
-chain (its particles are at the alpha carbons, not at the centres of the side chains, which is enough for a
-check):
+chain (its particles are those of the COCOMO2 model, not the centres of the side chains that `--all-atom` computes,
+which is enough for a check):
 
 ```bash
 python $EX/opep/opep8.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 --steps 2000

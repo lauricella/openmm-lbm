@@ -127,7 +127,8 @@ the OpenMM checkpoint and the fluid together ([restart](docs/user_guide/restart.
   `openmm.app.Simulation`, Couette flow and a duct between open faces).
 - [examples/](examples/README.md): example scripts (a kicked bead, thermalization, a bead in a uniform
   flow, a fluid started from a shear wave, and proteins with the COCOMO2 model: diffusion of SOD1 and
-  of a disordered protein, kicks of a peptide and of ubiquitin, SOD1 in a Couette and in a Poiseuille flow).
+  of a disordered protein, kicks of a peptide and of ubiquitin, SOD1 in a Couette and in a Poiseuille flow; a
+  protein with the OPEP8 model, folded domains and disordered regions).
 - [docs/theory.md](docs/theory.md): model, units and conventions.
 - [docs/architecture.md](docs/architecture.md): structure of the code.
 - [docs/validation.md](docs/validation.md): tests, tolerances and measured values.

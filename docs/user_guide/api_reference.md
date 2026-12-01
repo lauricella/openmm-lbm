@@ -447,7 +447,7 @@ density of the fluid at rest. It can be changed in a Context with `updateParamet
 The plugin does not act on the particles at the open faces, and at the walls it only reverses the velocity of the
 coupled particles that enter a solid node ([coupled particles](#coupled-particles)). To keep particles away from a
 pair of faces or walls perpendicular to z, add a repulsive potential of OpenMM to the System, before the `LBMForce`
-(the centred drag requires it to be the last force). With $`d`$ the distance of a particle from a plane:
+(with the centred drag the `LBMForce` must be the last force). With $`d`$ the distance of a particle from a plane:
 
 - WCA, impenetrable: $`U(d) = 4\varepsilon[(\sigma/d)^{12} - (\sigma/d)^6] + \varepsilon`$ for
   $`d < 2^{1/6}\sigma`$, zero beyond;
@@ -523,17 +523,17 @@ Number of coupled particles; System index of the coupled particle `index`; chang
 ### Particles held in place
 
 To hold particles in place, for example the beads that tie a protein to a membrane, keep them coupled and add a
-harmonic restraint of OpenMM on their positions, before the `LBMForce` (the centred drag requires it to be the last
-force). An anchored particle exchanges with the fluid the friction force $`-\gamma m(\mathbf v - \mathbf u)`$ with
-$`\mathbf v \approx 0`$: it holds the fluid like a fixed point, and the restraint takes up the force. The constant
+harmonic restraint of OpenMM on their positions, before the `LBMForce` (with the centred drag the `LBMForce` must be
+the last force). An anchored particle exchanges with the fluid the friction force
+$`-\gamma m(\mathbf v - \mathbf u)`$ with $`\mathbf v \approx 0`$: it holds the fluid like a fixed point, and the restraint takes up the force. The constant
 $`k`$ only sets how far the particle moves from its anchor: $`\sqrt{k_BT/k}`$ along each axis, 0.016 nm for
 $`k = 10^4`$ kJ/mol/nm² at 310 K. The period of the oscillation, $`2\pi\sqrt{m/k}`$ (0.6 ps for 100 Da), must be
-many time steps long. `periodicdistance` gives the same energy for every periodic image of the particle, which the GPU
-platforms may keep instead of the coordinate given to the Context.
+many time steps long. `periodicdistance` gives the same energy for every periodic image of the particle: the GPU
+platforms may keep a particle at another image of the coordinate given to the Context.
 
 ```python
 anchors = [0]                                       # the particles to hold
-positions = context.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+positions = np.array([[1.0, 1.0, 1.0]])             # the starting positions of the System, in nm
 restraint = mm.CustomExternalForce('0.5*k*periodicdistance(x, y, z, x0, y0, z0)^2')
 restraint.addGlobalParameter('k', 1.0e4)            # kJ/mol/nm^2
 for name in ('x0', 'y0', 'z0'):
