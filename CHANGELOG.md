@@ -5,6 +5,13 @@ versions the API may still change.
 
 ## Unreleased
 
+### Examples
+- `examples/opep/opep8.py`: the OPEP8 coarse-grained model of proteins, one particle per residue, with folded
+  domains held by an elastic network and disordered regions with their own types of residue; its parameters are in
+  the file. It converts an all-atom PDB file, takes the folded domains in the format of the COCOMO2 scripts and runs
+  the protein in the fluid. Tests of the three nonbonded forms, with the shift, the switching function and the
+  forces, and of the topology, in `python/tests/TestExamples.py`.
+
 ### Documentation
 - `api_reference.md`, particles held in place: a coupled particle is held in place by a harmonic restraint of OpenMM
   on its position, added before the `LBMForce`. It still exchanges the drag with the fluid and holds it like a fixed

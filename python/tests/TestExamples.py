@@ -61,6 +61,10 @@ CASES = [
                               '--wall-potential', 'hertz', '--wall-epsilon', '50', '--wall-sigma', '0.8']),
     ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '14', '--steps', '20', '--report', '10', '--position',
                               '-2', '--no-fluid-fluctuations', '--drag', 'Explicit', '--vtk', '10']),
+    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--domain', '1', '110', '--box',
+                       '9', '--steps', '5', '--report', '5']),
+    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
+                       '--report', '5', '--drag', 'Centered', '--fluid-fluctuations', '--write-beads', 'beads.pdb']),
 ]
 
 
@@ -543,3 +547,79 @@ def test_domain_rules(tmp_path, script, options, exposure, network):
     assert result.returncode == 0, result.stdout + result.stderr
     found = re.search(r'folded domains ([0-9, -]+|none); elastic network ([0-9, -]+|none)', result.stdout, re.I)
     assert found and (found.group(1), found.group(2)) == (exposure, network), result.stdout
+
+
+def _opep8():
+    sys.path.insert(0, os.path.join(EXAMPLES, 'opep'))
+    import opep8
+    return opep8
+
+
+def test_opep8_pair_energies():
+    """opep8.py against the three nonbonded forms of OPEP written out here, with the shift of 12-6 at the cutoff and
+    the switch of opep and opem between 9 and 10 A; the force against the derivative of the energy."""
+    import math
+    import openmm as mm
+    import openmm.unit as unit
+    opep8 = _opep8()
+
+    def expected(form, a, b, r):            # kcal/mol, r in A
+        if form == '12-6':
+            return a/r**12 - b/r**6 - (a/10**12 - b/10**6)
+        if form == 'opep':
+            g = 0.7*(a - 0.5)*math.exp(0.4*(a - 0.5))
+            v = b*((g/r)**6*math.exp(-2*r) + 0.6563701*(math.tanh(2*(r - a - 0.5)) - 1))
+        else:
+            v = b*(a/r)**8
+        return v*((100 - r**2)**2*(100 + 2*r**2 - 243)/19**3 if r > 9 else 1)
+
+    forms = set()
+    for a, b in (('ALA', 'TRP'), ('ARG', 'ASP'), ('DARG', 'DASP'), ('LYS', 'LYS'), ('DSER', 'VAL')):
+        form, x, y = opep8.pair_parameters(a, b)
+        forms.add(form)
+        context = mm.Context(opep8.create_system([a, b], 4.0), mm.VerletIntegrator(0.001),
+                             mm.Platform.getPlatformByName('Reference'))
+        for r in (3.5, 5.0, 7.0, 9.5, 9.9, 10.5):
+            context.setPositions([mm.Vec3(1, 1, 1), mm.Vec3(1 + 0.1*r, 1, 1)])
+            state = context.getState(getEnergy=True, getForces=True)
+            energy = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+            force = state.getForces()[1][0].value_in_unit(unit.kilojoule_per_mole/unit.nanometer)
+            reference = 4.184*expected(form, x, y, r) if r < 10 else 0.0
+            derivative = 4.184*10*(expected(form, x, y, r + 1e-5) - expected(form, x, y, r - 1e-5))/2e-5 if r < 10 \
+                else 0.0
+            assert abs(energy - reference) <= 1e-9*max(1.0, abs(reference)), (a, b, r, energy, reference)
+            assert abs(force + derivative) <= 1e-5*max(1.0, abs(derivative)), (a, b, r, force, derivative)
+    assert forms == {'12-6', 'opep', 'opem'}
+    assert opep8.pair_parameters('DARG', 'DASP')[2] == 1.3 != opep8.pair_parameters('ARG', 'ASP')[2]
+    assert opep8.pair_parameters('DSER', 'VAL') == opep8.pair_parameters('SER', 'VAL')
+
+
+def test_opep8_topology(tmp_path):
+    """opep8.py: particles from an all-atom file, types, chain bonds, elastic network and exclusions."""
+    import numpy as np
+    opep8 = _opep8()
+    pdb = tmp_path/'three.pdb'
+    pdb.write_text(_pdb([('GLY', 1, ' N  ', 'N', 0, 0, 0), ('GLY', 1, ' CA ', 'C', 1, 0, 0),
+                         ('GLY', 1, ' C  ', 'C', 2, 0, 0), ('LYS', 2, ' CA ', 'C', 4, 0, 0),
+                         ('LYS', 2, ' CB ', 'C', 4, 2, 0), ('LYS', 2, ' CG ', 'C', 4, 4, 0),
+                         ('LYS', 2, ' HG2', 'H', 9, 9, 9), ('LYS', 2, ' O  ', 'O', 5, 0, 0),
+                         ('ASP', 3, ' CA ', 'C', 7, 0, 0), ('ASP', 3, ' CB ', 'C', 7, 3, 0),
+                         ('ASP', 3, ' OXT', 'O', 9, 9, 9)]))
+    names, chains, positions = opep8.side_chain_beads(str(pdb))
+    assert names == ['GLY', 'LYS', 'ASP'] and chains == ['A']*3
+    assert np.allclose(positions, [[0.1, 0, 0], [0.4, 0.3, 0], [0.7, 0.3, 0]])
+    # two chains, MGKDA and SL; folded domains 2-3 and 4-5
+    names = ['MET', 'GLY', 'LYS', 'ASP', 'ALA', 'SER', 'LEU']
+    chains = ['A']*5 + ['B']*2
+    domains = [(2, 3), (4, 5)]
+    assert opep8.residue_types(names, domains) == ['DMET', 'GLY', 'LYS', 'ASP', 'ALA', 'DSER', 'DLEU']
+    bonds = opep8.chain_bonds(chains, domains)
+    assert bonds == [(0, 1), (2, 3), (5, 6)]
+    positions = np.array([[0.5*i, 0, 0] for i in range(7)])
+    pairs = opep8.elastic_network(positions, domains)
+    assert [(i, j) for i, j, r0 in pairs] == [(1, 2), (3, 4)] and np.allclose([r0 for i, j, r0 in pairs], 0.5)
+    system = opep8.create_system(opep8.residue_types(names, domains), 5.0, bonds, pairs)
+    nonbonded = [f for f in system.getForces() if f.getForceGroup() == 2][0]
+    assert sorted(tuple(nonbonded.getExclusionParticles(k)) for k in range(nonbonded.getNumExclusions())) == \
+        [(0, 1), (1, 2), (2, 3), (3, 4), (5, 6)]
+    assert abs(system.getParticleMass(1)._value - 55.04) < 0.01 and abs(system.getParticleMass(0)._value - 75.21) < 0.01
