@@ -101,8 +101,8 @@ than NearestNode, or <preset>_lb_off):
   <prefix>_com_<k>.txt       with more than one chain, the same for chain k = 1, 2, ... (the order of the PDB file)
   <prefix>_final.xml, <prefix>_fluid.npz   final state of the particles and of the fluid
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps
-  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
-                             when they differ (check_inputs())
+  <prefix>_inputs.json       SHA-256 of the input files, of the System and of the integrator, written at the
+                             start; a restart stops when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid and the beads in VTK files for ParaView,
                              in OpenMM units (openmmlbm.LBMVTKReporter); open <prefix>.pvd for the series
@@ -112,9 +112,12 @@ command with --restart.  The run continues from the last checkpoint and stops at
 uninterrupted run would (docs/user_guide/restart.md).  The text files are cut at the step of the checkpoint
 and continued, so that the reports written after the checkpoint by the interrupted job are not repeated; the
 trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart
-builds the System again from the options and the files, and compares it, and the files, with those recorded at the
-start in <prefix>_inputs.json: a structure, reference, surface, domain or restraint changed in between stops it,
-instead of continuing the run with another model.
+builds the System and the integrator again from the options and the files, and compares them, and the files, with
+those recorded at the start in <prefix>_inputs.json: a structure, reference, surface, domain, restraint or time step
+changed in between stops it, instead of continuing the run with another model.  The comparison is exact, without
+tolerance: on another machine, or with another version of NumPy, the distances of the elastic network or the
+surfaces that the script computes may differ in their last digits, and the restart stops; continue a run where it
+started.
 """
 
 import argparse
@@ -329,13 +332,17 @@ def describe(domains):
     return ', '.join('%d-%d' % domain for domain in domains) if domains else 'none'
 
 
-def check_inputs(args, system):
+def check_inputs(args, system, integrator):
     """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
-    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
-    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
-    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
-    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
-    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    build the System and the integrator of the run again (docs/user_guide/restart.md).  The record holds the SHA-256
+    of the input files (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those
+    that the script has), of the System, serialized without the version of OpenMM, which holds the elastic network,
+    the exposure, the anchors of the restraints and the parameters of the fluid and of the coupling, and of the
+    integrator, which holds the time step and, with --no-lb, the temperature, the friction and the seed of the
+    Langevin dynamics.  A new run writes the record; a restart stops when a file, the System or the integrator
+    differs, and warns when the record, or its integrator, is missing (a run started before they were recorded).
+    The check is exact: the distances of the elastic network and the surfaces, computed by the script, may differ in
+    their last digits on another machine or with another version of NumPy, and a restart there stops."""
     files = []
     for key in INPUT_FILES:
         value = getattr(args, key, None)
@@ -344,7 +351,8 @@ def check_inputs(args, system):
                 with open(path, 'rb') as data:
                     files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
     xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
-    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest(),
+              'integrator': hashlib.sha256(mm.XmlSerializer.serialize(integrator).encode()).hexdigest()}
     name = args.output + '_inputs.json'
     if not args.restart:
         with open(name, 'w') as out:
@@ -369,7 +377,13 @@ def check_inputs(args, system):
     if record['system'] != saved['system']:
         raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
                          'files: an option that defines it has changed (the domains, the restraints, the box, the '
-                         'fluid, the temperature, the seed), or the scripts' % name)
+                         'fluid, the temperature, the seed), or the scripts, or the machine' % name)
+    if 'integrator' not in saved:
+        print('Warning: %s does not record the integrator: its time step is not compared with that of the run' % name,
+              file=sys.stderr)
+    elif record['integrator'] != saved['integrator']:
+        raise ValueError('the integrator of the restart differs from that of the run, recorded in %s: the time step, '
+                         'or with --no-lb the temperature, the friction or the seed, has changed' % name)
 
 
 def truncate(file, lastValue, column=0):
@@ -465,7 +479,7 @@ def main():
     if not args.no_lb:
         print(lattice_summary(force, simulation.context, args.density, args.stencil))
 
-    check_inputs(args, system)
+    check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
     if args.restart:
         # Positions, velocities, time, step count and random numbers come from the checkpoint; for a System

@@ -188,8 +188,8 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   command with `--restart` continues it from the last checkpoint up to `--steps`, exactly as an
   uninterrupted run: the text files are cut at the checkpoint and continued, and the trajectory continues in
   `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops
-  if the input files or the System differ from those that the run recorded at its start in `<prefix>_inputs.json`
-  (the same in `shear.py`, `poiseuille.py` and `opep/main.py`; see
+  if the input files, the System or the integrator differ from those that the run recorded at its start in
+  `<prefix>_inputs.json` (the same in `shear.py`, `poiseuille.py` and `opep/main.py`; see
   [the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - `--domain FIRST LAST` chooses the folded domain (residues counted from 1, both included): the residues whose
   nonbonded terms are scaled by their solvent exposure and, unless `--enm-domain` is also given, the residues
@@ -499,10 +499,14 @@ keeps that geometry in its folded domains.
 - **Restart.** The System is built again from the same files: give `--restart` the same `--reference`. The anchors
   of the restraints are the starting positions, not the reference. `diffusion.py`, `shear.py`, `poiseuille.py` and
   `opep/main.py` write at the start of a run `<prefix>_inputs.json`, with the SHA-256 of the input files (`--pdb`,
-  `--all-atom`, `--reference`, `--surface`, `--domains`, `--enm-domains`, `--restrain-file`) and of the System,
-  serialized without the version of OpenMM; a restart stops when a file or the System differs, so that a reference,
-  a surface, a domain or the anchors of the restraints cannot change silently between the jobs of a run. Without
-  the record, a run started before it existed, the restart only warns.
+  `--all-atom`, `--reference`, `--surface`, `--domains`, `--enm-domains`, `--restrain-file`), of the System,
+  serialized without the version of OpenMM, and of the integrator; a restart stops when a file, the System or the
+  integrator differs, so that a reference, a surface, a domain, the anchors of the restraints or the time step (and,
+  with `--no-lb`, the temperature, the friction and the seed of the Langevin dynamics, which are in the integrator,
+  not in the System) cannot change silently between the jobs of a run. Without the record, a run started before it
+  existed, the restart only warns. The comparison is exact, without tolerance: the distances of the elastic network
+  and the surfaces are computed by the script, and on another machine, or with another version of NumPy, they may
+  differ in their last digits; the restart then stops, so continue a run on the machine where it started.
 - Without `--reference` the runs are those of before, file by file.
 
 For example, ubiquitin with the beads of COCOMO2 (at the alpha carbons, `ubq_cocomo.pdb`, from a COCOMO2 run) continued
@@ -657,13 +661,13 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   `<prefix>_temperature.txt`, `<prefix>_com.txt` and, with several chains, `<prefix>_com_<k>.txt`, the input of
   `cocomo/msd.py`; `<prefix>_fluid_temperature.txt` with a fluctuating fluid; the final state in
   `<prefix>_final.xml` and `<prefix>_fluid.npz`; the checkpoint `<prefix>.chk` every `--checkpoint` steps (default
-  100 reports); `<prefix>_inputs.json`, the SHA-256 of the input files and of the System, which a restart checks;
-  with `--vtk N` the fluid and the particles for ParaView.
+  100 reports); `<prefix>_inputs.json`, the SHA-256 of the input files, of the System and of the integrator, which
+  a restart checks; with `--vtk N` the fluid and the particles for ParaView.
 - **Restart.** The same command with `--restart` continues from the last checkpoint up to `--steps`, as an
   uninterrupted run would: the text files are cut at the step of the checkpoint and continued, and the trajectory
-  continues in `<prefix>_<step>.dcd`. The restart stops if the input files or the System differ from those recorded
-  at the start in `<prefix>_inputs.json` ([the reference structure](#the-reference-structure-of-the-folded-domains),
-  Restart).
+  continues in `<prefix>_<step>.dcd`. The restart stops if the input files, the System or the integrator differ
+  from those recorded at the start in `<prefix>_inputs.json`
+  ([the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
 - **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,

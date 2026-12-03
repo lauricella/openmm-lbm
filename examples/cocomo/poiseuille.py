@@ -109,8 +109,8 @@ Files written, with the prefix given by --output (default poiseuille):
                              nodes k = 0 ... n_z - 1 (nm/ps), averaged over x and y; the solid plane k = 0 has zero
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps; the same command
                              with --restart continues the run up to --steps (docs/user_guide/restart.md)
-  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
-                             when they differ (shear.check_inputs())
+  <prefix>_inputs.json       SHA-256 of the input files, of the System and of the integrator, written at the
+                             start; a restart stops when they differ (shear.check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid (density and velocity on the nodes) and the
                              beads in VTK files for ParaView, in OpenMM units (openmmlbm.LBMVTKReporter); open
@@ -325,7 +325,7 @@ def main():
         print('Wall potential %s of the walls z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
             args.wall_potential, walls[0], walls[1], args.wall_epsilon, args.wall_sigma))
 
-    check_inputs(args, system)
+    check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
     if args.restart:
         openmmlbm.loadCheckpoint(checkpointFile, simulation.context, force)

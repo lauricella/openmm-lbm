@@ -33,9 +33,10 @@ whose particles sit at the alpha carbons, or a condensate): the particles are pl
 centres of the side chains, and the elastic network takes its distances from it (opep8.read_reference()).  The
 reference must hold the residues of the structure one by one: the same chains in the same order, with the same
 identifiers and lengths, the same amino acids, and every residue with its heavy atoms, by name, and no others; every
-folded domain must lie inside one chain, with or without a reference.  Otherwise the script stops and says where.  It prints the RMSD of every folded domain between
-the starting structure and the reference.  The starting positions, and the anchors of the restraints, still come
-from --pdb or --all-atom.  A restart reads the reference again: give it the same options.
+folded domain must lie inside one chain, with or without a reference.  Otherwise the script stops and says where.  It
+prints the RMSD of every folded domain between the starting structure and the reference.  The starting positions,
+and the anchors of the restraints, still come from --pdb or --all-atom.  A restart reads the reference again: give
+it the same options.
 
 Restraints, as in the COCOMO2 scripts.  --restrain I [I ...] holds the particles I (numbered from 1 in the whole
 structure) near their starting positions, those of the structure centred in the box, with harmonic springs of
@@ -59,16 +60,17 @@ NearestNode; <preset>_lb_off with --no-lb):
                              ../cocomo/msd.py); with several chains also <prefix>_com_<k>.txt for chain k = 1, 2, ...
   <prefix>_final.xml, <prefix>_fluid.npz   final state of the particles and of the fluid
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps
-  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
-                             when they differ (check_inputs())
+  <prefix>_inputs.json       SHA-256 of the input files, of the System and of the integrator, written at the
+                             start; a restart stops when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid and the particles for ParaView
 
 A long run can be split into several jobs: run the same command with --restart.  The run continues from the last
 checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files are cut at
 the step of the checkpoint and continued, and the trajectory continues in a new file, <prefix>_<step>.dcd.  The
-restart builds the System again and compares it, and the input files, with those recorded at the start in
-<prefix>_inputs.json: a structure, reference, domain or restraint changed in between stops it.
+restart builds the System and the integrator again and compares them, and the input files, with those recorded at
+the start in <prefix>_inputs.json: a structure, reference, domain, restraint or time step changed in between stops
+it.  The comparison is exact, as in ../cocomo/diffusion.py: continue a run on the machine where it started.
 """
 
 import argparse
@@ -250,13 +252,17 @@ class FluidTemperatureReporter:
         print('%d %.2f' % (simulation.currentStep, temperature), file=self._out, flush=True)
 
 
-def check_inputs(args, system):
+def check_inputs(args, system, integrator):
     """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
-    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
-    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
-    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
-    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
-    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    build the System and the integrator of the run again (docs/user_guide/restart.md).  The record holds the SHA-256
+    of the input files (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those
+    that the script has), of the System, serialized without the version of OpenMM, which holds the elastic network,
+    the exposure, the anchors of the restraints and the parameters of the fluid and of the coupling, and of the
+    integrator, which holds the time step and, with --no-lb, the temperature, the friction and the seed of the
+    Langevin dynamics.  A new run writes the record; a restart stops when a file, the System or the integrator
+    differs, and warns when the record, or its integrator, is missing (a run started before they were recorded).
+    The check is exact: the distances of the elastic network and the surfaces, computed by the script, may differ in
+    their last digits on another machine or with another version of NumPy, and a restart there stops."""
     files = []
     for key in INPUT_FILES:
         value = getattr(args, key, None)
@@ -265,7 +271,8 @@ def check_inputs(args, system):
                 with open(path, 'rb') as data:
                     files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
     xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
-    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest(),
+              'integrator': hashlib.sha256(mm.XmlSerializer.serialize(integrator).encode()).hexdigest()}
     name = args.output + '_inputs.json'
     if not args.restart:
         with open(name, 'w') as out:
@@ -290,7 +297,13 @@ def check_inputs(args, system):
     if record['system'] != saved['system']:
         raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
                          'files: an option that defines it has changed (the domains, the restraints, the box, the '
-                         'fluid, the temperature, the seed), or the scripts' % name)
+                         'fluid, the temperature, the seed), or the scripts, or the machine' % name)
+    if 'integrator' not in saved:
+        print('Warning: %s does not record the integrator: its time step is not compared with that of the run' % name,
+              file=sys.stderr)
+    elif record['integrator'] != saved['integrator']:
+        raise ValueError('the integrator of the restart differs from that of the run, recorded in %s: the time step, '
+                         'or with --no-lb the temperature, the friction or the seed, has changed' % name)
 
 
 def truncate(file, lastValue, column=0):
@@ -386,7 +399,7 @@ def main():
             dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
             args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
 
-    check_inputs(args, system)
+    check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
     if args.restart:
         # Positions, velocities, time, step count and random numbers come from the checkpoint; for a System

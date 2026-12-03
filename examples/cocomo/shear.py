@@ -128,8 +128,8 @@ Files written, with the prefix given by --output (default shear):
                              plane of nodes k = 0 ... n_z - 1 (nm/ps), averaged over x and y
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps; the same
                              command with --restart continues the run up to --steps (docs/user_guide/restart.md)
-  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
-                             when they differ (check_inputs())
+  <prefix>_inputs.json       SHA-256 of the input files, of the System and of the integrator, written at the
+                             start; a restart stops when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid (density and velocity on the nodes) and the
                              beads (positions, velocities, masses) in VTK files for ParaView, in OpenMM units
@@ -459,13 +459,17 @@ def truncate_pvd(file, lastTime):
         out.writelines(kept)
 
 
-def check_inputs(args, system):
+def check_inputs(args, system, integrator):
     """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
-    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
-    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
-    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
-    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
-    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    build the System and the integrator of the run again (docs/user_guide/restart.md).  The record holds the SHA-256
+    of the input files (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those
+    that the script has), of the System, serialized without the version of OpenMM, which holds the elastic network,
+    the exposure, the anchors of the restraints and the parameters of the fluid and of the coupling, and of the
+    integrator, which holds the time step and, with --no-lb, the temperature, the friction and the seed of the
+    Langevin dynamics.  A new run writes the record; a restart stops when a file, the System or the integrator
+    differs, and warns when the record, or its integrator, is missing (a run started before they were recorded).
+    The check is exact: the distances of the elastic network and the surfaces, computed by the script, may differ in
+    their last digits on another machine or with another version of NumPy, and a restart there stops."""
     files = []
     for key in INPUT_FILES:
         value = getattr(args, key, None)
@@ -474,7 +478,8 @@ def check_inputs(args, system):
                 with open(path, 'rb') as data:
                     files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
     xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
-    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest(),
+              'integrator': hashlib.sha256(mm.XmlSerializer.serialize(integrator).encode()).hexdigest()}
     name = args.output + '_inputs.json'
     if not args.restart:
         with open(name, 'w') as out:
@@ -499,7 +504,13 @@ def check_inputs(args, system):
     if record['system'] != saved['system']:
         raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
                          'files: an option that defines it has changed (the domains, the restraints, the box, the '
-                         'fluid, the temperature, the seed), or the scripts' % name)
+                         'fluid, the temperature, the seed), or the scripts, or the machine' % name)
+    if 'integrator' not in saved:
+        print('Warning: %s does not record the integrator: its time step is not compared with that of the run' % name,
+              file=sys.stderr)
+    elif record['integrator'] != saved['integrator']:
+        raise ValueError('the integrator of the restart differs from that of the run, recorded in %s: the time step, '
+                         'or with --no-lb the temperature, the friction or the seed, has changed' % name)
 
 
 def truncate(file, lastValue, column=0):
@@ -591,7 +602,7 @@ def main():
         print('Wall potential %s of the faces z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
             args.wall_potential, -0.5*dx, (nodes[2] - 0.5)*dx, args.wall_epsilon, args.wall_sigma))
 
-    check_inputs(args, system)
+    check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
     reference = positions
     if args.restart:

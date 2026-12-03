@@ -72,8 +72,11 @@ versions the API may still change.
   - `--surface` and `--reference` can be given together: the elastic network comes from the reference and the
     surfaces from `--surface`, for example those of a complex; without `--surface` they come from the reference.
   - `diffusion.py`, `shear.py`, `poiseuille.py` and `opep/main.py` write `<prefix>_inputs.json`, the SHA-256 of the
-    input files and of the System, at the start of a run; a restart stops when they differ, so that a structure,
-    reference, surface, domain or restraint cannot change silently between two jobs of a run (`check_inputs()`).
+    input files, of the System and of the integrator, at the start of a run; a restart stops when they differ, so
+    that a structure, reference, surface, domain, restraint or time step, or with `--no-lb` the temperature or the
+    friction of the Langevin dynamics, cannot change silently between two jobs of a run (`check_inputs()`). The
+    comparison is exact: a restart on another machine may stop, since the distances of the elastic network and the
+    surfaces that the scripts compute may differ there in their last digits.
   The runs with valid inputs are those of before, file by file, apart from the new file `<prefix>_inputs.json`.
 
 ## 0.6.7 (2026-12-01)

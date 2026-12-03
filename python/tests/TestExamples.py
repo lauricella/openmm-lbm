@@ -1140,9 +1140,10 @@ RESTART_RUNS = [
 @pytest.mark.parametrize('script,arguments,start', RESTART_RUNS, ids=[run[0] for run in RESTART_RUNS])
 def test_restart_inputs(tmp_path, script, arguments, start):
     """<prefix>_inputs.json in diffusion.py, shear.py, poiseuille.py and opep/main.py: a run records the SHA-256 of
-    its input files and of its System; a restart with the same options and files continues, one with another
-    restraint (the same files, another System) or with a changed reference stops, and one without the record warns;
-    check_inputs() is the same code in the three scripts that have it."""
+    its input files, of its System and of its integrator; a restart with the same options and files continues, one
+    with another restraint (the same files, another System), with another time step (the same System, another
+    integrator) or with a changed reference stops, and one without the record warns; check_inputs() is the same code
+    in the three scripts that have it."""
     import ast
     import json
     sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
@@ -1163,11 +1164,14 @@ def test_restart_inputs(tmp_path, script, arguments, start):
     assert result.returncode == 0, result.stdout + result.stderr
     record = json.loads((tmp_path/'run_inputs.json').read_text())
     assert [entry[:2] for entry in record['files']] == [['--pdb', start], ['--reference', 'ref.pdb']]
-    assert len(record['system']) == 64
+    assert len(record['system']) == len(record['integrator']) == 64
     result = run(['--steps', '20', '--restart'])
     assert result.returncode == 0 and 'Restarted from run.chk at step 10' in result.stdout, result.stderr
     result = run(['--steps', '30', '--restart', '--restrain', '3'])
     assert result.returncode != 0 and 'the System of the restart differs from that of the run' in result.stderr
+    result = run(['--steps', '30', '--restart', '--dt', '0.005'])
+    assert result.returncode != 0 and 'the integrator of the restart differs from that of the run' in result.stderr, \
+        result.stderr
     (tmp_path/'ref.pdb').write_text(reference.replace('  27.340  24.430   2.614', '  27.341  24.430   2.614'))
     result = run(['--steps', '30', '--restart'])
     assert result.returncode != 0 and '--reference ref.pdb changed' in result.stderr, result.stderr
@@ -1181,6 +1185,31 @@ def test_restart_inputs(tmp_path, script, arguments, start):
         function = [node for node in ast.parse(text).body if getattr(node, 'name', '') == 'check_inputs'][0]
         sources.add(ast.get_source_segment(text, function))
     assert len(sources) == 1
+
+
+@pytest.mark.parametrize('script', ['cocomo/diffusion.py', 'opep/main.py'])
+def test_restart_inputs_no_lb(tmp_path, script):
+    """With --no-lb the temperature, the friction and the seed of the Langevin dynamics are in the integrator, not in
+    the System: a restart with another temperature or friction stops at the integrator; one with the same options
+    continues; a record without the integrator, from an earlier version of the scripts, gives a warning."""
+    import json
+    preset = ['--preset', 'smoke'] + (['--box', '10'] if script == 'cocomo/diffusion.py' else [])
+    command = [sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference', '--no-lb', '--report', '10',
+               '--checkpoint', '10', '--output', 'run'] + preset
+    def run(extra):
+        return subprocess.run(command + extra, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    result = run(['--steps', '10'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    for extra in (['--temperature', '305'], ['--friction', '20']):
+        result = run(['--steps', '20', '--restart'] + extra)
+        assert result.returncode != 0 and 'the integrator of the restart differs' in result.stderr, result.stderr
+    result = run(['--steps', '20', '--restart'])
+    assert result.returncode == 0 and 'Restarted from run.chk at step 10' in result.stdout, result.stderr
+    record = json.loads((tmp_path/'run_inputs.json').read_text())
+    del record['integrator']
+    (tmp_path/'run_inputs.json').write_text(json.dumps(record))
+    result = run(['--steps', '20', '--restart', '--temperature', '305'])
+    assert result.returncode == 0 and 'does not record the integrator' in result.stderr, result.stderr
 
 
 RESTRAINT_RUNS = [
