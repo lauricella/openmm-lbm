@@ -99,6 +99,9 @@ Options (python shear.py --help lists them with their defaults):
               1 108 of SOD1), or --domains FILE and --enm-domains FILE (the domains of every chain, one line per
               chain; see above); the rules, the same in the four COCOMO2 scripts, are in examples/README.md
               (Folded domains in the scripts)
+  reference   --reference FILE (an all-atom structure of reference: the elastic network and the surfaces of the
+              folded domains come from it, the starting positions from the structure; instead of --surface): see
+              diffusion.py --help
   restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
               near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
   run         --steps (default 1000000, 10 ns), --seed, --platform CUDA|OpenCL|HIP|Reference (default the fastest
@@ -222,6 +225,10 @@ def add_structure_arguments(parser):
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
                         'order of the chains, "-" for a chain without folded domain (default data/sod1.surface with '
                         'the default structure)')
+    parser.add_argument('--reference', metavar='PDB',
+                        help='all-atom reference structure of the folded domains: the elastic network and the surfaces '
+                        'come from it, the starting positions from the structure (as in diffusion.py); instead of '
+                        '--surface')
     parser.add_argument('--domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                         help='folded domain, residues counted from 1: the exposure scaling and, without --enm-domain, '
                         'the elastic network (SOD1: 1 108)')
@@ -243,6 +250,8 @@ def add_structure_arguments(parser):
 
 def check_structure_arguments(parser, args):
     """The default structure, SOD1 with its two ranges, and the checks of the options of the structure."""
+    if args.surface and args.reference:
+        parser.error('--surface and --reference exclude each other: with --reference the surfaces come from its atoms')
     if (args.domains or args.enm_domains) and (args.domain or args.enm_domain):
         parser.error('give the domains either as ranges (--domain, --enm-domain) or as files (--domains, '
                      '--enm-domains), not both')
@@ -250,30 +259,38 @@ def check_structure_arguments(parser, args):
         args.enm_domain = args.domain                 # one folded domain for both
     if args.pdb is None and args.all_atom is None:
         args.pdb = os.path.join(DATA, 'sod1.pdb')
-        if args.surface is None:
+        if args.surface is None and args.reference is None:
             args.surface = [os.path.join(DATA, 'sod1.surface')]
         if not (args.domains or args.enm_domains):    # the ranges of SOD1 for those that are not given
             if args.domain is None:
                 args.domain = [1, 108]
             if args.enm_domain is None:
                 args.enm_domain = [2, 109]
-    if (args.domain or args.domains) and not args.surface:
-        parser.error('folded domains need the surface of every residue (--surface)')
+    if (args.domain or args.domains) and not args.surface and not args.reference:
+        parser.error('folded domains need the surface of every residue (--surface or --reference)')
 
 
 def build_structure(args):
     """Names, chains, positions (nm), the chains as bead ranges, the scaling factors xi and the pairs of the
-    elastic network of the structure of the options."""
+    elastic network of the structure of the options, with the reference structure of --reference if given."""
     if args.all_atom:
         names, chains, positions = cocomo2.alpha_carbon_beads(args.all_atom)
     else:
         names, chains, positions = cocomo2.read_beads(args.pdb)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
-    xi = cocomo2.exposure(names, cocomo2.read_surfaces(args.surface, chains), exposed) if exposed else None
-    pairs = cocomo2.elastic_network(positions, network)
+    if args.reference:                  # the geometry of the elastic network and the surfaces
+        reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
+        surfaces = cocomo2.residue_surfaces(residues, exposed) if exposed else None
+    else:
+        reference = positions
+        surfaces = cocomo2.read_surfaces(args.surface, chains) if exposed else None
+    xi = cocomo2.exposure(names, surfaces, exposed) if exposed else None
+    pairs = cocomo2.elastic_network(reference, network)
     print('Structure %s: %d beads in %d chain(s); folded domains %s; elastic network %s' % (
         args.all_atom or args.pdb, len(names), len(cocomo2.chain_ranges(chains)),
         ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
+    if args.reference:
+        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed))
     return names, chains, positions, cocomo2.chain_ranges(chains), xi, pairs
 
 

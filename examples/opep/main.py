@@ -26,6 +26,17 @@ Parameter sets (--preset), which give the structure, its folded domain and the p
 Options given on the command line take the place of those of the preset; with --pdb or --all-atom the preset gives
 only the parameters of the run, not its structure or domain.
 
+Reference structure, as in the COCOMO2 scripts.  By default the elastic network of the folded domains takes its
+distances from the starting structure.  --reference FILE gives instead an all-atom structure of reference, for example
+the crystal structure of the protein, when the starting positions come from elsewhere (a run of the COCOMO2 model,
+whose particles sit at the alpha carbons, or a condensate): the particles are placed in it as with --all-atom, at the
+centres of the side chains, and the elastic network takes its distances from it (opep8.read_reference()).  The
+reference must hold the residues of the structure one by one: the same chains in the same order, with the same
+identifiers and lengths, the same amino acids, and every residue with all its heavy atoms; every folded domain must
+lie inside one chain.  Otherwise the script stops and says where.  It prints the RMSD of every folded domain between
+the starting structure and the reference.  The starting positions, and the anchors of the restraints, still come
+from --pdb or --all-atom.  A restart reads the reference again: give it the same options.
+
 Restraints, as in the COCOMO2 scripts.  --restrain I [I ...] holds the particles I (numbered from 1 in the whole
 structure) near their starting positions, those of the structure centred in the box, with harmonic springs of
 constant --restrain-k (kJ/mol/nm^2, default 1000: about 0.05 nm along each axis at 310 K) on the distance in the
@@ -94,6 +105,9 @@ def parse_arguments():
                          help='one folded domain, residues counted from 1 in the whole structure')
     domains.add_argument('--domains', metavar='FILE',
                          help='folded domains of every chain, one line per chain (opep8.read_domains())')
+    parser.add_argument('--reference', metavar='PDB',
+                        help='all-atom reference structure of the folded domains: the elastic network comes from it, '
+                        'the starting positions from the structure (see above)')
     parser.add_argument('--write-beads', metavar='PDB', help='write the particles, centred in the box, to this file')
     parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
                         help='particles held near their starting positions by harmonic restraints, numbered from 1 '
@@ -252,9 +266,13 @@ def main():
         opep8.write_beads(args.write_beads, names, chains, positions, args.box)
     domains = opep8.read_domains(args.domains, chains) if args.domains else (
         [tuple(args.domain)] if args.domain else [])
+    if args.reference:                  # the geometry of the elastic network
+        reference, residues = opep8.read_reference(args.reference, names, chains, domains)
+    else:
+        reference = positions
     types = opep8.residue_types(names, domains)
     bonds = opep8.chain_bonds(chains, domains)
-    pairs = opep8.elastic_network(positions, domains)
+    pairs = opep8.elastic_network(reference, domains)
     restrained = opep8.restrained_particles(args.restrain, args.restrain_file, len(types))
     system = opep8.create_system(types, args.box, bonds, pairs, restrained=restrained, positions=positions,
                                  restraint_k=args.restrain_k)
@@ -303,6 +321,8 @@ def main():
     print('%s: %d particles in %d chain%s; folded domains %s; %d residues outside them, %d with a disordered type' % (
         args.all_atom or args.pdb, len(types), len(ranges), '' if len(ranges) == 1 else 's', describe(domains),
         len(types) - len(folded), disordered))
+    if args.reference:
+        print(opep8.reference_summary(args.reference, positions, reference, domains))
     if restrained:
         print(opep8.restraint_summary(restrained, args.restrain_k))
     print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %s' % (

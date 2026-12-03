@@ -56,10 +56,20 @@ be extra forces added to the System.  read_surfaces() reads the surface of every
 one file per chain ("-" for a chain without folded domain).
 
 Structures.  read_beads() reads a coarse-grained PDB file with one bead per residue, from any source, and stops at
-an all-atom file; alpha_carbon_beads() reads an all-atom file and puts the beads at the alpha carbons; write_beads()
-writes the beads to a file that read_beads() of COCOMO2 and of OPEP8 (../opep/opep8.py) reads, with a REMARK that
-names the model.  The two models place their particles differently (OPEP8 at the centre of the side chain): a file of
-one model given to the other keeps its positions, and read_beads() warns about it.
+an all-atom file; alpha_carbon_beads() reads an all-atom file (read_residues()) and puts the beads at the alpha
+carbons (map_residues()); write_beads() writes the beads to a file that read_beads() of COCOMO2 and of OPEP8
+(../opep/opep8.py) reads, with a REMARK that names the model.  The two models place their particles differently
+(OPEP8 at the centre of the side chain): a file of one model given to the other keeps its positions, and read_beads()
+warns about it.
+
+Reference structure.  The elastic network takes its distances, and the exposure its surfaces, from a reference
+structure of the folded domains: by default the structure itself, with the surfaces of a file.  read_reference()
+takes another one, all-atom, places the beads in it as alpha_carbon_beads() does, and stops unless it holds the
+residues of the structure one by one and is complete (check_reference()) and unless every domain lies inside one
+chain (check_domains()); residue_surfaces() computes the surface of every residue from its atoms, as surface.py.  The
+starting positions and the reference are then independent: a structure taken from a run of another model, or from a
+condensate, keeps the native geometry of its folded domains.  domain_rmsd() measures how far the starting structure
+is from the reference.
 
 Restraints.  Some beads can be held near their starting positions by harmonic springs, for example those that tie
 a protein to a membrane (docs/user_guide/api_reference.md, "Particles held in place").  They are not part of the
@@ -100,6 +110,10 @@ RESIDUES = {
     'TYR': (163.176, 0.0, 0.3611, 2.018),
     'VAL': (99.133, 0.0, 0.3205, 1.232),
 }
+# Heavy atoms of every amino acid in a protein chain, without the terminal OXT: a complete residue of a reference
+# structure has at least as many (check_reference()).
+HEAVY_ATOMS = {'ALA': 5, 'ARG': 11, 'ASN': 8, 'ASP': 8, 'CYS': 6, 'GLN': 9, 'GLU': 9, 'GLY': 4, 'HIS': 10, 'ILE': 8,
+               'LEU': 8, 'LYS': 9, 'MET': 8, 'PHE': 11, 'PRO': 7, 'SER': 6, 'THR': 7, 'TRP': 14, 'TYR': 12, 'VAL': 7}
 POLAR = {'ARG', 'ASN', 'ASP', 'CYS', 'GLN', 'GLU', 'HIS', 'LYS', 'SER', 'THR'}
 CATIONIC = {'ARG', 'LYS'}
 AROMATIC = {'PHE', 'TRP', 'TYR'}
@@ -180,12 +194,23 @@ def alpha_carbon_beads(path):
     length of the model is the mean distance between consecutive alpha carbons).
 
     Returns the residue names, the chain of each bead and the positions in nm (an N x 3 array), as read_beads().
-    Only the ATOM records of the first model are read, and alternate locations other than the first ("A" or blank)
-    are skipped.  The chain is the segment identifier (columns 73-76) if present, otherwise the chain identifier
-    (column 22); a residue is a chain with a residue number and insertion code.  A residue without CA is an error,
-    and so is a residue whose records come back after those of other residues (two chains with the same identifier
-    one after the other); missing residues are not detected, and the beads on the two sides of a gap would be
-    bonded."""
+    The residues are those of read_residues(): only the ATOM records of the first model, with the first alternate
+    location ("A" or blank); the chain is the segment identifier (columns 73-76) if present, otherwise the chain
+    identifier (column 22); a residue is a chain with a residue number and insertion code.  A residue without CA is
+    an error, and so is a residue whose records come back after those of other residues (two chains with the same
+    identifier one after the other); missing residues are not detected, and the beads on the two sides of a gap would
+    be bonded."""
+    return map_residues(path, read_residues(path))
+
+
+def read_residues(path):
+    """The residues of an all-atom PDB file, in the order of the file, as (chain, number, name, atoms): the chain is
+    the segment identifier (columns 73-76) if present, otherwise the chain identifier (column 22); number is the
+    residue number and insertion code (columns 23-27); atoms maps the name of every heavy atom to its element and its
+    position in A.  Only the ATOM records of the first model are read; hydrogens are skipped (element H or D, from
+    columns 77-78 or else from the first letter of the atom name), and so are alternate locations other than the
+    first ("A" or blank).  A residue whose records come back after those of other residues (two chains with the same
+    identifier one after the other) is an error; missing residues are not detected."""
     residues, last = {}, None
     with open(path) as pdb:
         for line in pdb:
@@ -193,16 +218,27 @@ def alpha_carbon_beads(path):
                 break
             if not line.startswith('ATOM') or line[16] not in ' A':
                 continue
+            atom = line[12:16].strip()
+            element = line[76:78].strip().upper() or atom.lstrip('0123456789')[:1].upper()
+            if element in ('H', 'D'):
+                continue
             key = (line[72:76].strip() or line[21], line[22:27])
             name = line[17:20].strip()
             if key != last and key in residues:
                 raise ValueError('%s: residue %s %s of chain %s comes back after other residues: two chains with the '
                                  'same identifier one after the other?' % (path, name, key[1].strip(), key[0]))
             last = key
-            atoms = residues.setdefault(key, (name, {}))[1]
-            atoms[line[12:16].strip()] = [float(line[30:38]), float(line[38:46]), float(line[46:54])]
+            residues.setdefault(key, (name, {}))[1][atom] = (
+                element, [float(line[30:38]), float(line[38:46]), float(line[46:54])])
+    return [(chain, number, name, atoms) for (chain, number), (name, atoms) in residues.items()]
+
+
+def map_residues(path, residues):
+    """One bead per residue of read_residues() of the file path, at its alpha carbon: the residue names, the chain of
+    each bead and the positions in nm, as read_beads().  A residue that is not in the COCOMO2 table, or without CA, is
+    an error."""
     names, chains, positions = [], [], []
-    for (chain, number), (name, atoms) in residues.items():
+    for chain, number, name, atoms in residues:
         if name not in RESIDUES:
             raise ValueError('%s: residue %s %s of chain %s is not in the COCOMO2 table' % (
                 path, name, number.strip(), chain))
@@ -210,8 +246,121 @@ def alpha_carbon_beads(path):
             raise ValueError('%s: residue %s %s of chain %s has no CA' % (path, name, number.strip(), chain))
         names.append(name)
         chains.append(chain)
-        positions.append(atoms['CA'])
+        positions.append(atoms['CA'][1])
     return names, chains, 0.1*np.array(positions)
+
+
+def read_reference(path, names, chains, domains):
+    """The reference structure of the folded domains: the positions (nm) of the particles of the structure (names,
+    chains) in the all-atom PDB file path, placed as the model places them (map_residues()), and the residues of the
+    file (read_residues()).  check_reference() stops unless the file holds the residues of the structure, and
+    check_domains() unless every domain (first, last), counted from 1 in the whole structure, lies inside one chain;
+    without domains the reference would not be used, which is an error too."""
+    if not domains:
+        raise ValueError('the reference structure %s gives the geometry of the folded domains, and there are none: '
+                         'give them (--domain or --domains)' % path)
+    residues = read_residues(path)
+    check_reference(path, residues, names, chains)
+    check_domains(domains, chains)
+    return map_residues(path, residues)[2], residues
+
+
+def check_reference(path, residues, names, chains):
+    """Stop unless the reference structure of path (its read_residues()) is all-atom and complete and holds the
+    residues of the structure (names, chains) one by one: the same chains in the same order, with the same
+    identifiers and lengths, the same amino acid at every position, and every residue with all its heavy atoms
+    (HEAVY_ATOMS; a terminal OXT may be added)."""
+    if residues and all(len(atoms) == 1 for chain, number, name, atoms in residues):
+        raise ValueError('%s has one record per residue: the reference must be an all-atom structure, which the script '
+                         'maps as the model does' % path)
+    others = [chain for chain, number, name, atoms in residues]
+    ours = [(chains[start], end - start) for start, end in chain_ranges(chains)]
+    theirs = [(others[start], end - start) for start, end in chain_ranges(others)]
+    if len(ours) != len(theirs):
+        raise ValueError('%s holds %d chain(s) and the structure %d: the reference must hold the chains of the '
+                         'structure, in the same order' % (path, len(theirs), len(ours)))
+    for k, (one, other) in enumerate(zip(ours, theirs)):
+        if one != other:
+            raise ValueError('%s: chain %d is %r with %d residues, and in the structure %r with %d: the reference must '
+                             'hold the chains of the structure, in the same order, with the same identifiers' % (
+                                 path, k + 1, other[0], other[1], one[0], one[1]))
+    for i, (chain, number, name, atoms) in enumerate(residues):
+        if name != names[i]:
+            raise ValueError('%s: residue %s %s of chain %s is %s in the structure (its residue %d): the reference '
+                             'must have the sequence of the structure' % (path, name, number.strip(), chain, names[i],
+                                                                         i + 1))
+        if len(atoms) < HEAVY_ATOMS[name]:
+            raise ValueError('%s: residue %s %s of chain %s has %d heavy atoms, and a complete %s %d: complete the '
+                             'reference structure' % (path, name, number.strip(), chain, len(atoms), name,
+                                                      HEAVY_ATOMS[name]))
+
+
+def check_domains(domains, chains):
+    """Stop at a folded domain, (first, last) counted from 1 in the whole structure, that does not lie inside one
+    chain of the structure (chains, as in read_beads())."""
+    ranges = chain_ranges(chains)
+    for first, last in domains:
+        if not any(start < first <= last <= end for start, end in ranges):
+            raise ValueError('the folded domain %d-%d does not lie inside one chain of the structure, which has %d '
+                             'residues in %d chain(s)' % (first, last, len(chains), len(ranges)))
+
+
+def domain_rmsd(positions, reference, domains):
+    """For every domain (first, last), counted from 1, the root mean square distance (nm) between its particles in
+    positions and in reference, after the rotation and translation that make it smallest (W. Kabsch, Acta Cryst. A
+    32, 922 (1976))."""
+    values = []
+    for first, last in domains:
+        a = positions[first - 1:last] - positions[first - 1:last].mean(axis=0)
+        b = reference[first - 1:last] - reference[first - 1:last].mean(axis=0)
+        u, s, vt = np.linalg.svd(a.T @ b)
+        s[-1] *= np.sign(np.linalg.det(u @ vt))       # a rotation, not a reflection
+        values.append(math.sqrt(max(0.0, ((a*a).sum() + (b*b).sum() - 2*s.sum())/len(a))))
+    return values
+
+
+def residue_surfaces(residues, domains):
+    """The solvent accessible surface (nm^2) of every residue of read_residues(), computed as surface.py computes it
+    (Shrake and Rupley, the radii of surface.RADII, a probe of 0.14 nm, 960 points per atom; hydrogens left out), from
+    the heavy atoms of its own chain: the other chains are left out, as with surface.py --chain, because the exposure
+    describes the folded structure of each chain and the contacts between chains are the nonbonded terms of the
+    model.  Only the chains with a folded domain (domains as in exposure()) are computed; the others are NaN, as a
+    chain given "-" in read_surfaces()."""
+    import surface
+    chains = [chain for chain, number, name, atoms in residues]
+    parts = []
+    for start, end in chain_ranges(chains):
+        if not any(start < first <= end for first, last in domains):
+            parts.append(np.full(end - start, np.nan))
+            continue
+        positions, radii, owner = [], [], []
+        for k, (chain, number, name, atoms) in enumerate(residues[start:end]):
+            for atom, (element, xyz) in atoms.items():
+                if element not in surface.RADII:
+                    raise ValueError('atom %s of residue %s %s of chain %s: element %r not in the table of radii of '
+                                     'surface.py' % (atom, name, number.strip(), chain, element))
+                positions.append(xyz)
+                radii.append(surface.RADII[element])
+                owner.append(k)
+        areas = surface.atom_areas(np.array(positions)/10.0, np.array(radii))
+        parts.append(np.bincount(owner, weights=areas, minlength=end - start))
+    return np.concatenate(parts)
+
+
+def reference_summary(path, positions, reference, network, exposed):
+    """One line on the reference structure: where the beads sit in it, whether the surfaces come from it (exposed,
+    the domains of the exposure scaling), and for the domains of the elastic network (network) the RMSD between the
+    starting structure (positions) and the reference (domain_rmsd(); the mean and the largest for more than three
+    domains)."""
+    rmsd = domain_rmsd(positions, reference, network)
+    if len(rmsd) > 3:
+        k = int(np.argmax(rmsd))
+        text = 'mean %.3f nm over %d domains, largest %.3f nm (%d-%d)' % (np.mean(rmsd), len(rmsd), rmsd[k],
+                                                                         *network[k])
+    else:
+        text = ', '.join('%.3f nm (%d-%d)' % (value, first, last) for value, (first, last) in zip(rmsd, network))
+    return 'Reference %s: elastic network from its %s%s; RMSD of the domains from the starting structure %s' % (
+        path, MAPPING, ', surfaces from its atoms, each chain alone' if exposed else '', text or 'none')
 
 
 def write_beads(path, names, chains, positions, box=None):

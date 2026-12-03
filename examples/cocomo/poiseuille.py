@@ -74,6 +74,9 @@ Options (python poiseuille.py --help lists them with their defaults):
               --domains FILE and --enm-domains FILE (the domains of every chain, one line per chain,
               "FIRST LAST, FIRST LAST" counted from 1 inside the chain or "-" for none): see shear.py --help and
               examples/README.md (Folded domains in the scripts)
+  reference   --reference FILE (an all-atom structure of reference: the elastic network and the surfaces of the
+              folded domains come from it, the starting positions from the structure; instead of --surface): see
+              diffusion.py --help
   restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
               near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
   fluid       --viscosity (nm^2/ps, default 0.893, water at 298 K), --temperature (K, default 298; 0 = no noise),

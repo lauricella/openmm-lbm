@@ -33,10 +33,23 @@ residue (cocomo2.alpha_carbon_beads()), and --surface, the solvent accessible su
 (cocomo2.py, surface.py), with --domain FIRST LAST for its folded domain (residues counted from 1: the exposure
 scaling and, without --enm-domain, the elastic network); a structure without --domain is a disordered protein.  The
 preset then gives only the parameters of the run (box, friction, viscosity, time step, steps), not its structure,
-surface or domains.  A --pdb, --all-atom or --surface file that is not in the working directory is looked for in
-data/.  --write-beads FILE writes the beads, centred in the box, to a PDB file that --pdb reads back, with a REMARK
-that names the model; a file written by the OPEP8 example (its particles at the centres of the side chains) is read
-as it is, with a warning.
+surface or domains.  A --pdb, --all-atom, --surface or --reference file that is not in the working directory is
+looked for in data/.  --write-beads FILE writes the beads, centred in the box, to a PDB file that --pdb reads back,
+with a REMARK that names the model; a file written by the OPEP8 example (its particles at the centres of the side
+chains) is read as it is, with a warning.
+
+Reference structure, the same in the four COCOMO2 scripts and in ../opep/main.py.  By default the elastic network of
+the folded domains takes its distances from the starting structure, and the exposure scaling the surfaces of
+--surface.  --reference FILE gives instead an all-atom structure of reference, for example the crystal structure of
+the protein, when the starting positions come from elsewhere (a run of the OPEP8 model, a condensate): the beads are
+placed in it at the alpha carbons, as with --all-atom, the elastic network takes its distances from it, and the
+surface of every residue is computed from its atoms as surface.py computes it, each chain alone, the other chains
+left out (cocomo2.read_reference(), cocomo2.residue_surfaces(); --surface is then not given).  The reference must hold
+the residues of the structure one by one: the same chains in the same order, with the same identifiers and lengths,
+the same amino acids, and every residue with all its heavy atoms; every folded domain must lie inside one chain.
+Otherwise the script stops and says where.  It prints the RMSD of every domain of the elastic network between the
+starting structure and the reference.  The starting positions, and the anchors of the restraints, still come from
+--pdb or --all-atom.  A restart reads the reference again: give it the same options.
 
 Several proteins.  The PDB file may hold several chains, for example several proteins or several copies of one, each
 with its own identifier (segment identifier, columns 73-76, or chain identifier, column 22): consecutive beads with
@@ -150,6 +163,9 @@ def parse_arguments():
     parser.add_argument('--surface', nargs='+', metavar='FILE',
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
                         'order of the chains, "-" for a chain without folded domain (default from the preset)')
+    parser.add_argument('--reference', metavar='PDB',
+                        help='all-atom reference structure of the folded domains: the elastic network and the surfaces '
+                        'come from it, the starting positions from the structure (see above); instead of --surface')
     parser.add_argument('--domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                         help='folded domain, residues counted from 1: the exposure scaling and, without --enm-domain, '
                         'the elastic network (sod1: 1 108)')
@@ -184,12 +200,14 @@ def parse_arguments():
     if (args.domains or args.enm_domains) and (args.domain or args.enm_domain):
         parser.error('give the domains either as ranges (--domain, --enm-domain) or as files (--domains, '
                      '--enm-domains), not both')
+    if args.surface and args.reference:
+        parser.error('--surface and --reference exclude each other: with --reference the surfaces come from its atoms')
     if args.domain is not None and args.enm_domain is None:
         args.enm_domain = args.domain          # one folded domain for both, instead of the ranges of the preset
     structure = args.pdb is not None or args.all_atom is not None   # another structure than that of the preset
     for key, value in PRESETS[args.preset].items():
         if key in ('pdb', 'domain', 'enm_domain', 'surface') and structure or key in ('domain', 'enm_domain') and (
-                args.domains or args.enm_domains):
+                args.domains or args.enm_domains) or key == 'surface' and args.reference:
             continue                           # the surface and the ranges of the preset belong to its structure
         if getattr(args, key) is None:
             setattr(args, key, value)
@@ -199,6 +217,8 @@ def parse_arguments():
         args.pdb = os.path.join(DATA, args.pdb)
     if args.all_atom is not None and not os.path.exists(args.all_atom):
         args.all_atom = os.path.join(DATA, args.all_atom)
+    if args.reference is not None and not os.path.exists(args.reference):
+        args.reference = os.path.join(DATA, args.reference)
     if args.surface:
         args.surface = [value if value == '-' or os.path.exists(value) else os.path.join(DATA, value)
                         for value in args.surface]
@@ -321,10 +341,16 @@ def main():
     if args.write_beads:
         cocomo2.write_beads(args.write_beads, names, chains, positions, args.box)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
-    if exposed and not args.surface:
-        raise ValueError('folded domains need the surface of every residue (--surface)')
-    xi = cocomo2.exposure(names, cocomo2.read_surfaces(args.surface, chains), exposed) if exposed else None
-    pairs = cocomo2.elastic_network(positions, network)
+    if exposed and not args.surface and not args.reference:
+        raise ValueError('folded domains need the surface of every residue (--surface or --reference)')
+    if args.reference:                  # the geometry of the elastic network and the surfaces
+        reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
+        surfaces = cocomo2.residue_surfaces(residues, exposed) if exposed else None
+    else:
+        reference = positions
+        surfaces = cocomo2.read_surfaces(args.surface, chains) if exposed else None
+    xi = cocomo2.exposure(names, surfaces, exposed) if exposed else None
+    pairs = cocomo2.elastic_network(reference, network)
     restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
     system = cocomo2.create_system(names, chains, args.box, xi, pairs, restrained=restrained, positions=positions,
                                    restraint_k=args.restrain_k)
@@ -368,6 +394,8 @@ def main():
     print('Structure %s: %d beads in %d chain%s; folded domains %s; elastic network %s' % (
         args.all_atom or args.pdb, len(names), len(ranges), '' if len(ranges) == 1 else 's', describe(exposed),
         describe(network)))
+    if args.reference:
+        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed))
     if restrained:
         print(cocomo2.restraint_summary(restrained, args.restrain_k))
     print('Platform %s; %d beads, %d elastic bonds, box %g nm, %s' % (

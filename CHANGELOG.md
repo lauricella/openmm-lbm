@@ -46,6 +46,20 @@ versions the API may still change.
   `read_beads()` warns when it reads the file of the other model, whose particles sit elsewhere in the residues,
   and uses the positions as they are. The `--write-beads` file of `opep/main.py` gains that REMARK line. Tests of
   the readers and writers of both models and of the options.
+- A reference structure for the folded domains in the COCOMO2 and OPEP8 scripts (`cocomo/diffusion.py`,
+  `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py`): `--reference FILE`, an all-atom
+  structure, for example the crystal structure of the protein, independent of the starting positions (`--pdb` or
+  `--all-atom`). It is reduced to one particle per residue by the mapping of the model of the run, and the elastic
+  network takes its distances from it; in COCOMO2 the surface of every residue is computed from its heavy atoms as
+  `surface.py` computes it, each chain alone, instead of `--surface`. The scripts stop unless the reference holds the
+  residues of the structure one by one (the same chains, identifiers, lengths and amino acids), every residue with
+  all its heavy atoms, and unless every folded domain lies inside one chain; they print the RMSD of every domain
+  between the starting structure and the reference. New functions `read_residues()`, `map_residues()`,
+  `read_reference()`, `check_reference()`, `check_domains()`, `domain_rmsd()` and `reference_summary()` in
+  `cocomo2.py` and `opep8.py` (those that do not depend on the model are the same code, copied), and
+  `cocomo2.residue_surfaces()`; `alpha_carbon_beads()` and `opep8.side_chain_beads()` read the file with
+  `read_residues()`, with the same results. Without `--reference` the runs are those of before, file by file. Tests
+  of the functions of both models, of the System that the five scripts build, and of the restart with a reference.
 
 ## 0.6.7 (2026-12-01)
 

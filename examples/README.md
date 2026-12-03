@@ -68,6 +68,12 @@ The output files are written in the current directory. Options common to the sim
   structure and the box. The functions are `restrained_particles()` and `restraint_force()` of `cocomo2.py` and
   `opep8.py`; in `opep/main.py` the restraints are in force group 4, apart from the energies of the model printed
   around the minimization.
+- `--reference FILE`: in the same scripts, an all-atom structure of reference for the folded domains, for example the
+  crystal structure of the protein: the elastic network takes its distances from it, mapped as the model of the run
+  maps a structure, and in COCOMO2 the exposure scaling takes the surfaces of its atoms, while the starting positions
+  still come from the structure. The scripts check that it holds the residues of the structure one by one and print
+  a line that starts with `Reference`. See
+  [the reference structure of the folded domains](#the-reference-structure-of-the-folded-domains).
 - `--temperature T`: temperature in K. Every simulation script has it, also those that run without noise by
   default. At $`T = 0`$ there is nothing stochastic, no random force on the particles and no thermal fluctuations of
   the fluid, but the drag stays: particles and fluid exchange momentum without a thermostat (the same as the coupling
@@ -190,7 +196,9 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   proteins, each with its own folded domains (`--domains FILE`): see
   [several proteins in one structure](#several-proteins-in-one-structure). `--all-atom FILE` instead of `--pdb`
   reads an all-atom structure, with a bead at the alpha carbon of every residue (see
-  [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue)).
+  [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue)). `--reference FILE` instead of
+  `--surface` takes the elastic network and the surfaces of the folded domains from an all-atom structure of
+  reference ([the reference structure](#the-reference-structure-of-the-folded-domains)).
 
 ### cocomo/kick.py
 
@@ -371,10 +379,11 @@ each folded protein held by its own elastic network.
   `1 5, 13 34, 38 42` become the domains 10-12, 20-23, 102-110, 251-255, 263-284 and 288-292 of the structure.
 - **What a domain does.** In a folded domain the nonbonded terms are scaled by the solvent exposure of each residue,
   and the elastic network joins the beads at least three residues apart and closer than 0.9 nm in the starting
-  structure ([cocomo2.py](#cocomococomo2py)). The network joins only beads of the same domain: each folded structure is
-  held on its own, and two chains are never joined, nor two domains of one chain (give one range to hold a whole
-  chain). Springs between proteins, to hold a complex together, are not part of the model here: they would be an
-  extra force of the System, for example a `HarmonicBondForce` between chosen beads.
+  structure, or in the reference structure of `--reference` ([cocomo2.py](#cocomococomo2py)). The network joins only
+  beads of the same domain: each folded structure is held on its own, and two chains are never joined, nor two
+  domains of one chain (give one range to hold a whole chain). Springs between proteins, to hold a complex together,
+  are not part of the model here: they would be an extra force of the System, for example a `HarmonicBondForce`
+  between chosen beads.
 - **Elastic network and exposure apart.** `--enm-domains FILE`, in the same format, gives the domains of the elastic
   network when they differ from those of the exposure (as the SOD1 presets, 1-108 and 2-109). Without it,
   `--domains` sets both. `--domain FIRST LAST` and `--enm-domain FIRST LAST` remain for one range in the numbering
@@ -382,7 +391,8 @@ each folded protein held by its own elastic network.
 - **Surfaces.** `--surface` takes one file with the surface of every residue of the structure, or one file per chain
   in the order of the chains, with `-` in place of the file of a chain without folded domain. Each file has one value
   per residue, in nm² (`surface.py` writes it from the all-atom structure of the protein). A folded domain on a chain
-  given `-` is an error.
+  given `-` is an error. With `--reference` the surfaces come instead from the atoms of the reference, chain by chain
+  ([the reference structure](#the-reference-structure-of-the-folded-domains)).
 - **Output by chain.** With more than one chain, `diffusion.py` also writes `<prefix>_com_<k>.txt`, the centre of
   mass of chain $`k`$, which `msd.py` reads like `<prefix>_com.txt`; `shear.py` and `poiseuille.py` write
   `<prefix>_motion_<k>.txt`, the motion and rotation of chain $`k`$, instead of `<prefix>_motion.txt`. `kick.py`
@@ -407,8 +417,8 @@ python $EX/cocomo/shear.py --pdb three.pdb --surface $EX/cocomo/data/sod1.surfac
     --domains three.domains --height 60 --wall-potential wca
 ```
 
-`diffusion.py` looks for a `--pdb` or `--surface` file that is not in the working directory in `cocomo/data/`; the
-other scripts take the paths as given.
+`diffusion.py` looks for a `--pdb`, `--all-atom`, `--surface` or `--reference` file that is not in the working
+directory in `cocomo/data/`; the other scripts take the paths as given.
 
 ### The structure files: all-atom and one bead per residue
 
@@ -436,9 +446,60 @@ A file of one model given to the other with `--pdb` keeps its positions, and the
 models place their particles differently (in ubiquitin, 1UBQ, 0.26 nm apart for the median residue with a side
 chain, 0.19-0.36 nm for 80 % of them, 0 for GLY, ALA and PRO), and from alpha carbons the side chains cannot be
 rebuilt. This is meant to continue a configuration, for example an equilibrated condensate, with
-the other model, followed by a minimization and an equilibration. The elastic network of the folded domains then
-takes its distances from these positions, and the exposure of COCOMO2 still needs the surface of the all-atom
-structure (`--surface`). For a new protein start from the all-atom file.
+the other model, followed by a minimization and an equilibration. Without `--reference` the elastic network of the
+folded domains then takes its distances from these positions, those of the other model, and the exposure of COCOMO2
+needs the surface of the all-atom structure (`--surface`); with `--reference` the folded domains keep the geometry
+of an all-atom structure, mapped by the model of the run (next section). For a new protein start from the all-atom
+file.
+
+### The reference structure of the folded domains
+
+The elastic network of a folded domain holds it near a reference geometry, and in COCOMO2 the exposure scaling takes
+the solvent accessible surface of every residue in that geometry. By default the reference is the starting structure
+(`--pdb` or `--all-atom`), with the surfaces of `--surface`. `--reference FILE`, in the four COCOMO2 scripts and in
+`opep/main.py`, takes it from another structure, all-atom, for example the crystal structure of the protein, while
+the starting positions still come from `--pdb` or `--all-atom`. The two are then independent: a configuration that
+does not hold the native geometry in the mapping of the model of the run, a condensate or a run of the other model,
+keeps that geometry in its folded domains.
+
+- **Mapping.** The reference is reduced to one particle per residue as `--all-atom` reduces a structure in the model
+  of the run: at the alpha carbons in COCOMO2, at the centres of the side chains (alpha carbons for GLY, ALA and PRO)
+  in OPEP8. The elastic network takes its distances from these positions, with the rules of the model (which pairs,
+  cutoff, constant). Functions `read_reference()` and `map_residues()` of `cocomo2.py` and `opep8.py`.
+- **Surfaces (COCOMO2).** The surface of every residue is computed from the heavy atoms of the reference as
+  `surface.py` computes it (Shrake and Rupley, the radii of Bondi, a probe of 0.14 nm, 960 points per atom), each
+  chain alone, the other chains left out as with `surface.py --chain`: the exposure describes the folded structure of
+  each protein, and the contacts between proteins are the nonbonded terms of the model (`residue_surfaces()`). Only
+  the chains with a folded domain are computed. On 1UBQ the surfaces are those of `surface.py`, value by value.
+  `--surface` and `--reference` exclude each other.
+- **Checks.** The reference must hold the residues of the structure one by one: the same chains in the same order,
+  with the same identifiers (segment identifier, or chain identifier) and the same lengths, the same amino acid at
+  every position, and every residue with all its heavy atoms (a terminal OXT may be added); a file with one record per
+  residue is refused. Every folded domain, of the exposure and of the elastic network, must lie inside one chain.
+  Otherwise the script stops and says where (`check_reference()`, `check_domains()`). Residue numbers are not
+  compared, since `--write-beads` numbers the residues from 1 in each chain. A reference with missing residues, for
+  example the disordered tails that a crystal structure lacks, or with missing atoms, must be completed first.
+- **Several proteins.** The reference holds every chain of the structure. Since the elastic network and the surfaces
+  are computed chain by chain, where the chains sit in the reference does not matter: for a condensate of many copies
+  of a protein, the native structure repeated once per copy, with the identifiers of the structure, is a reference.
+- **Output.** The scripts print a line that starts with `Reference`, with the mapping and, for every domain of the
+  elastic network, the RMSD between the starting structure and the reference after the best superposition
+  (`domain_rmsd()`; the mean and the largest for more than three domains). It includes the difference of the mappings:
+  ubiquitin started from the beads of the other model gives 0.264 nm over the domain 1-72.
+- **Restart.** The System is built again from the same files: give `--restart` the same `--reference`. The anchors
+  of the restraints are the starting positions, not the reference.
+- Without `--reference` the runs are those of before, file by file.
+
+For example, ubiquitin with the beads of COCOMO2 (at the alpha carbons, `ubq_cocomo.pdb`, from a COCOMO2 run) continued
+with OPEP8, and the reverse, with the elastic network of 1UBQ in the mapping of the model of the run:
+
+```bash
+python $EX/opep/main.py --pdb ubq_cocomo.pdb --domain 1 72 --reference $EX/opep/data/1ubq.pdb --box 10 --steps 2000
+python $EX/cocomo/diffusion.py --preset smoke --pdb ubq_opep.pdb --domain 1 72 --reference $EX/opep/data/1ubq.pdb
+```
+
+In the first run OPEP8 builds 266 elastic bonds from the side chains of 1UBQ; from the alpha carbons of the starting
+structure it would build 315.
 
 ### cocomo/cocomo2.py
 
@@ -450,7 +511,9 @@ parameter. `read_beads()`, `exposure()`, `elastic_network()` and `create_system(
 proteins, and `chain_ranges()`, `read_domains()`, `read_surfaces()` and `folded_domains()` for structures with
 several chains ([several proteins in one structure](#several-proteins-in-one-structure)). `restrained_particles()`
 and `restraint_force()` give the restraints of `--restrain` (see [running an example](#running-an-example)), which
-are not part of the model; `create_system()` adds them when it is given particles to hold.
+are not part of the model; `create_system()` adds them when it is given particles to hold. `read_reference()`,
+`residue_surfaces()` and `domain_rmsd()` give the reference structure of `--reference`
+([the reference structure](#the-reference-structure-of-the-folded-domains)).
 
 The surface file given to `exposure()` holds, for each residue, its solvent accessible surface area in nm²,
 computed from the all-atom structure of the protein with atomic radii, as in COCOMO2: the reference surfaces
@@ -506,7 +569,7 @@ Options:
     default domains of the structure.
 - Ranges and files cannot be mixed. With `--pdb` nothing comes from the default structure: a structure without domain
   options is a disordered protein (no exposure scaling, no elastic network), and a structure with folded domains
-  needs `--surface`.
+  needs `--surface` or `--reference`.
 - SOD1 has two different default ranges, 1-108 for the exposure and 2-109 for the elastic network; `--domain 1 110`
   gives one range of the whole chain to both.
 
@@ -535,13 +598,17 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   box, to a PDB file that `--pdb` reads back with `read_beads()`, the same as in `cocomo2.py`. The chains follow the
   same rules as in the COCOMO2 scripts ([several proteins in one structure](#several-proteins-in-one-structure)), and
   the files as in [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue).
+- **Reference structure.** `--reference FILE` takes the elastic network of the folded domains from an all-atom
+  structure of reference, with its particles at the centres of the side chains, instead of the starting structure:
+  [the reference structure](#the-reference-structure-of-the-folded-domains).
 - **Folded domains.** `--domain FIRST LAST` gives one domain in the numbering of the whole structure, `--domains
   FILE` the domains of every chain, in the format of the COCOMO2 scripts. A residue inside a domain has the type of
   its amino acid; outside the domains it has the type of a disordered region (DARG, DASP, ...), except GLY, ALA and
   PRO. Without a domain the whole protein is disordered.
 - **Model.**
   - An elastic network holds each folded domain: every pair of the domain closer than 0.8 nm in the starting
-    structure, consecutive residues included, with k = 2092 kJ/mol/nm² (5 kcal/mol/Å²).
+    structure, or in the reference structure of `--reference`, consecutive residues included, with
+    k = 2092 kJ/mol/nm² (5 kcal/mol/Å²).
   - Harmonic bonds of 0.38 nm, k = 1000 kJ/mol/nm², join the consecutive residues of a chain that do not both lie
     in the same domain: along the disordered regions and at their junctions with the domains.
   - There are no angles and no dihedrals.
@@ -579,8 +646,8 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
 - **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,
   `chain_ranges()`, `read_domains()`, `centred()`, `residue_types()`, `chain_bonds()`, `elastic_network()`,
-  `pair_parameters()`, `nonbonded_force()` and `create_system()`, can be used in other scripts. `create_system()`
-  puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2.
+  `read_reference()`, `pair_parameters()`, `nonbonded_force()` and `create_system()`, can be used in other scripts.
+  `create_system()` puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2.
 
 For example, SOD1 from the coarse-grained file of the COCOMO2 examples, held by an elastic network over the whole
 chain (its particles are those of the COCOMO2 model, not the centres of the side chains that `--all-atom` computes,
