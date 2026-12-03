@@ -44,10 +44,11 @@ the folded domains takes its distances from the starting structure, and the expo
 the protein, when the starting positions come from elsewhere (a run of the OPEP8 model, a condensate): the beads are
 placed in it at the alpha carbons, as with --all-atom, the elastic network takes its distances from it, and the
 surface of every residue is computed from its atoms as surface.py computes it, each chain alone, the other chains
-left out (cocomo2.read_reference(), cocomo2.residue_surfaces(); --surface is then not given).  The reference must hold
-the residues of the structure one by one: the same chains in the same order, with the same identifiers and lengths,
-the same amino acids, and every residue with all its heavy atoms; every folded domain must lie inside one chain.
-Otherwise the script stops and says where.  It prints the RMSD of every domain of the elastic network between the
+left out (cocomo2.read_reference(), cocomo2.residue_surfaces()).  --surface, if given, gives the surfaces instead,
+for example those of a complex computed by surface.py with all its chains.  The reference must hold the residues of
+the structure one by one: the same chains in the same order, with the same identifiers and lengths, the same amino
+acids, and every residue with its heavy atoms, by name, and no others (cocomo2.check_reference()).  Otherwise the
+script stops and says where.  It prints the RMSD of every domain of the elastic network between the
 starting structure and the reference.  The starting positions, and the anchors of the restraints, still come from
 --pdb or --all-atom.  A restart reads the reference again: give it the same options.
 
@@ -64,7 +65,8 @@ the PDB file), or "-" for a chain without folded domain; "#" starts a comment.  
     -                # chain 3: disordered
 
 The script converts them to the numbering of the whole structure (cocomo2.read_domains()) and checks that there is
-one line per chain and that every domain lies inside its chain.  The elastic network joins only beads of the same
+one line per chain and that every domain lies inside its chain; a range given with --domain or --enm-domain must lie
+inside one chain too.  The elastic network joins only beads of the same
 domain: it holds each folded structure on its own and never joins two chains.  --domains sets the exposure scaling
 and the elastic network; --enm-domains FILE, in the same format, gives other domains to the elastic network.  The
 defaults of every preset and the rules of these options, the same in the four COCOMO2 scripts, are in
@@ -99,6 +101,8 @@ than NearestNode, or <preset>_lb_off):
   <prefix>_com_<k>.txt       with more than one chain, the same for chain k = 1, 2, ... (the order of the PDB file)
   <prefix>_final.xml, <prefix>_fluid.npz   final state of the particles and of the fluid
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps
+  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
+                             when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid and the beads in VTK files for ParaView,
                              in OpenMM units (openmmlbm.LBMVTKReporter); open <prefix>.pvd for the series
@@ -107,11 +111,18 @@ A long run can be split into several jobs: if it stops (the time limit of a job,
 command with --restart.  The run continues from the last checkpoint and stops at --steps, exactly as an
 uninterrupted run would (docs/user_guide/restart.md).  The text files are cut at the step of the checkpoint
 and continued, so that the reports written after the checkpoint by the interrupted job are not repeated; the
-trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.
+trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart
+builds the System again from the options and the files, and compares it, and the files, with those recorded at the
+start in <prefix>_inputs.json: a structure, reference, surface, domain or restraint changed in between stops it,
+instead of continuing the run with another model.
 """
 
 import argparse
+import hashlib
+import json
 import os
+import re
+import sys
 
 import numpy as np
 import openmm as mm
@@ -124,6 +135,7 @@ import cocomo2
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
+INPUT_FILES = ('pdb', 'all_atom', 'reference', 'surface', 'domains', 'enm_domains', 'restrain_file')   # check_inputs()
 
 SOD1 = dict(pdb='sod1.pdb', surface='sod1.surface', domain=[1, 108], enm_domain=[2, 109], dt=0.01, viscosity=5.0175)
 PRESETS = {
@@ -164,8 +176,8 @@ def parse_arguments():
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
                         'order of the chains, "-" for a chain without folded domain (default from the preset)')
     parser.add_argument('--reference', metavar='PDB',
-                        help='all-atom reference structure of the folded domains: the elastic network and the surfaces '
-                        'come from it, the starting positions from the structure (see above); instead of --surface')
+                        help='all-atom reference structure of the folded domains: the elastic network and, without '
+                        '--surface, the surfaces come from it, the starting positions from the structure (see above)')
     parser.add_argument('--domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                         help='folded domain, residues counted from 1: the exposure scaling and, without --enm-domain, '
                         'the elastic network (sod1: 1 108)')
@@ -200,8 +212,6 @@ def parse_arguments():
     if (args.domains or args.enm_domains) and (args.domain or args.enm_domain):
         parser.error('give the domains either as ranges (--domain, --enm-domain) or as files (--domains, '
                      '--enm-domains), not both')
-    if args.surface and args.reference:
-        parser.error('--surface and --reference exclude each other: with --reference the surfaces come from its atoms')
     if args.domain is not None and args.enm_domain is None:
         args.enm_domain = args.domain          # one folded domain for both, instead of the ranges of the preset
     structure = args.pdb is not None or args.all_atom is not None   # another structure than that of the preset
@@ -319,6 +329,49 @@ def describe(domains):
     return ', '.join('%d-%d' % domain for domain in domains) if domains else 'none'
 
 
+def check_inputs(args, system):
+    """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
+    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
+    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
+    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
+    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
+    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    files = []
+    for key in INPUT_FILES:
+        value = getattr(args, key, None)
+        for path in value if isinstance(value, list) else [value]:
+            if path not in (None, '-'):
+                with open(path, 'rb') as data:
+                    files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
+    xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    name = args.output + '_inputs.json'
+    if not args.restart:
+        with open(name, 'w') as out:
+            json.dump(record, out, indent=1)
+        return
+    if not os.path.exists(name):
+        print('Warning: %s is missing: the inputs of the restart are not compared with those of the run' % name,
+              file=sys.stderr)
+        return
+    with open(name) as text:
+        saved = json.load(text)
+    before = [(option, digest) for option, path, digest in saved['files']]
+    now = [(option, digest) for option, path, digest in files]
+    if now != before:
+        given = [option for option, digest in before]
+        changed = ['%s %s%s' % (option, path, ' changed' if option in given else ', not given at the start')
+                   for option, path, digest in files if (option, digest) not in before]
+        changed += ['%s %s, not given now' % (option, path) for option, path, digest in saved['files']
+                    if option not in [option for option, digest in now]]
+        raise ValueError('the input files of the restart differ from those of the run, recorded in %s: %s; a restart '
+                         'needs the same files' % (name, ', '.join(changed) or 'their order'))
+    if record['system'] != saved['system']:
+        raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
+                         'files: an option that defines it has changed (the domains, the restraints, the box, the '
+                         'fluid, the temperature, the seed), or the scripts' % name)
+
+
 def truncate(file, lastValue, column=0):
     """Remove from a text file of reports the lines whose first column is beyond lastValue."""
     if not os.path.exists(file):
@@ -343,12 +396,16 @@ def main():
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
     if exposed and not args.surface and not args.reference:
         raise ValueError('folded domains need the surface of every residue (--surface or --reference)')
-    if args.reference:                  # the geometry of the elastic network and the surfaces
+    if args.reference:                  # the geometry of the elastic network, and the surfaces without --surface
         reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
-        surfaces = cocomo2.residue_surfaces(residues, exposed) if exposed else None
     else:
         reference = positions
-        surfaces = cocomo2.read_surfaces(args.surface, chains) if exposed else None
+    if not exposed:
+        surfaces = None
+    elif args.surface:
+        surfaces = cocomo2.read_surfaces(args.surface, chains)
+    else:
+        surfaces = cocomo2.residue_surfaces(residues, exposed)
     xi = cocomo2.exposure(names, surfaces, exposed) if exposed else None
     pairs = cocomo2.elastic_network(reference, network)
     restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
@@ -395,7 +452,7 @@ def main():
         args.all_atom or args.pdb, len(names), len(ranges), '' if len(ranges) == 1 else 's', describe(exposed),
         describe(network)))
     if args.reference:
-        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed))
+        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed, args.surface))
     if restrained:
         print(cocomo2.restraint_summary(restrained, args.restrain_k))
     print('Platform %s; %d beads, %d elastic bonds, box %g nm, %s' % (
@@ -408,6 +465,7 @@ def main():
     if not args.no_lb:
         print(lattice_summary(force, simulation.context, args.density, args.stencil))
 
+    check_inputs(args, system)
     checkpointFile = args.output + '.chk'
     if args.restart:
         # Positions, velocities, time, step count and random numbers come from the checkpoint; for a System

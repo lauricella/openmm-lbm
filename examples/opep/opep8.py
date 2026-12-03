@@ -81,11 +81,18 @@ BEADS_REMARK = 'openmm-lbm beads:'
 KCAL = 4.184                                    # kJ/mol per kcal/mol
 MASS_UNIT = 4.184e-4                            # Da per kcal/mol fs^2/A^2
 CALPHA = {'GLY', 'ALA', 'PRO'}                  # one particle at the alpha carbon, no disordered type
-BACKBONE = {'N', 'CA', 'C', 'O', 'OXT'}
-# Heavy atoms of every amino acid in a protein chain, without the terminal OXT: a complete residue of a reference
-# structure has at least as many (check_reference()).
-HEAVY_ATOMS = {'ALA': 5, 'ARG': 11, 'ASN': 8, 'ASP': 8, 'CYS': 6, 'GLN': 9, 'GLU': 9, 'GLY': 4, 'HIS': 10, 'ILE': 8,
-               'LEU': 8, 'LYS': 9, 'MET': 8, 'PHE': 11, 'PRO': 7, 'SER': 6, 'THR': 7, 'TRP': 14, 'TYR': 12, 'VAL': 7}
+BACKBONE = {'N', 'CA', 'C', 'O', 'OXT', 'OT1', 'OT2', 'OC1', 'OC2'}   # with the C-terminal oxygens of CHARMM, GROMACS
+# The heavy atoms of every amino acid in a protein chain, by their names in the PDB, which a residue of a reference
+# structure must have (check_reference()).  Names after "/" are other names of the same atom: the first oxygen of the
+# C-terminal residue, OT1 in CHARMM and OC1 in GROMACS, and CD1 of ILE, CD in CHARMM.  The second oxygen of the
+# C-terminal residue, OXT, OT2 in CHARMM, OC2 in GROMACS, may be added (TERMINAL_OXYGENS).
+HEAVY_ATOMS = {name: ('N', 'CA', 'C', 'O/OT1/OC1') + tuple(side.split()) for name, side in {
+    'ALA': 'CB', 'ARG': 'CB CG CD NE CZ NH1 NH2', 'ASN': 'CB CG OD1 ND2', 'ASP': 'CB CG OD1 OD2', 'CYS': 'CB SG',
+    'GLN': 'CB CG CD OE1 NE2', 'GLU': 'CB CG CD OE1 OE2', 'GLY': '', 'HIS': 'CB CG ND1 CD2 CE1 NE2',
+    'ILE': 'CB CG1 CG2 CD1/CD', 'LEU': 'CB CG CD1 CD2', 'LYS': 'CB CG CD CE NZ', 'MET': 'CB CG SD CE',
+    'PHE': 'CB CG CD1 CD2 CE1 CE2 CZ', 'PRO': 'CB CG CD', 'SER': 'CB OG', 'THR': 'CB OG1 CG2',
+    'TRP': 'CB CG CD1 CD2 NE1 CE2 CE3 CZ2 CZ3 CH2', 'TYR': 'CB CG CD1 CD2 CE1 CE2 CZ OH', 'VAL': 'CB CG1 CG2'}.items()}
+TERMINAL_OXYGENS = ('OXT', 'OT2', 'OC2')
 BOND_LENGTH, BOND_K = 0.38, 1000.0              # nm, kJ/mol/nm^2
 ENM_K, ENM_CUTOFF = 5.0*KCAL*100, 0.8           # kJ/mol/nm^2 (5 kcal/mol/A^2), nm
 CUTOFF, SWITCH = 1.0, 0.9                       # nm
@@ -649,7 +656,8 @@ def restraint_summary(restrained, k):
 
 def side_chain_beads(path):
     """Read an all-atom PDB file and place one particle per residue: at the geometric centre of the heavy atoms of
-    the side chain (all but N, CA, C, O and OXT), or at the alpha carbon for GLY, ALA and PRO.
+    the side chain (all but N, CA, C, O and the C-terminal oxygens, OXT, or OT1 and OT2 in CHARMM, OC1 and OC2 in
+    GROMACS: BACKBONE), or at the alpha carbon for GLY, ALA and PRO.
 
     Returns the residue names, the chain of each particle and the positions in nm (an N x 3 array), as
     read_beads().  The residues are those of read_residues(): only the ATOM records of the first model, without
@@ -668,7 +676,8 @@ def read_residues(path):
     position in A.  Only the ATOM records of the first model are read; hydrogens are skipped (element H or D, from
     columns 77-78 or else from the first letter of the atom name), and so are alternate locations other than the
     first ("A" or blank).  A residue whose records come back after those of other residues (two chains with the same
-    identifier one after the other) is an error; missing residues are not detected."""
+    identifier one after the other) is an error, and so is a file with one record per residue, which is not all-atom;
+    missing residues are not detected."""
     residues, last = {}, None
     with open(path) as pdb:
         for line in pdb:
@@ -688,14 +697,17 @@ def read_residues(path):
             last = key
             residues.setdefault(key, (name, {}))[1][atom] = (
                 element, [float(line[30:38]), float(line[38:46]), float(line[46:54])])
+    if residues and all(len(atoms) == 1 for name, atoms in residues.values()):
+        raise ValueError('%s has one record per residue: it is not an all-atom file (a file with one particle per '
+                         'residue is read with --pdb)' % path)
     return [(chain, number, name, atoms) for (chain, number), (name, atoms) in residues.items()]
 
 
 def map_residues(path, residues):
     """One particle per residue of read_residues() of the file path, at the geometric centre of the heavy atoms of its
-    side chain, or at the alpha carbon for GLY, ALA and PRO: the residue names, the chain of each particle and the
-    positions in nm, as read_beads().  A residue that is not one of the 20 amino acids, or without the atoms that it
-    needs, is an error."""
+    side chain (all but BACKBONE), or at the alpha carbon for GLY, ALA and PRO: the residue names, the chain of each
+    particle and the positions in nm, as read_beads().  A residue that is not one of the 20 amino acids, or without
+    the atoms that it needs, is an error."""
     names, chains, positions = [], [], []
     for chain, number, name, atoms in residues:
         if name not in MASSES:
@@ -733,13 +745,10 @@ def read_reference(path, names, chains, domains):
 
 
 def check_reference(path, residues, names, chains):
-    """Stop unless the reference structure of path (its read_residues()) is all-atom and complete and holds the
-    residues of the structure (names, chains) one by one: the same chains in the same order, with the same
-    identifiers and lengths, the same amino acid at every position, and every residue with all its heavy atoms
-    (HEAVY_ATOMS; a terminal OXT may be added)."""
-    if residues and all(len(atoms) == 1 for chain, number, name, atoms in residues):
-        raise ValueError('%s has one record per residue: the reference must be an all-atom structure, which the script '
-                         'maps as the model does' % path)
+    """Stop unless the reference structure of path (its read_residues()) holds the residues of the structure (names,
+    chains) one by one, complete: the same chains in the same order, with the same identifiers and lengths, the same
+    amino acid at every position, and every residue with the heavy atoms of HEAVY_ATOMS, by name, and no others but
+    the second oxygen of the C-terminal residue (TERMINAL_OXYGENS)."""
     others = [chain for chain, number, name, atoms in residues]
     ours = [(chains[start], end - start) for start, end in chain_ranges(chains)]
     theirs = [(others[start], end - start) for start, end in chain_ranges(others)]
@@ -756,10 +765,16 @@ def check_reference(path, residues, names, chains):
             raise ValueError('%s: residue %s %s of chain %s is %s in the structure (its residue %d): the reference '
                              'must have the sequence of the structure' % (path, name, number.strip(), chain, names[i],
                                                                          i + 1))
-        if len(atoms) < HEAVY_ATOMS[name]:
-            raise ValueError('%s: residue %s %s of chain %s has %d heavy atoms, and a complete %s %d: complete the '
-                             'reference structure' % (path, name, number.strip(), chain, len(atoms), name,
-                                                      HEAVY_ATOMS[name]))
+        missing = [atom.split('/')[0] for atom in HEAVY_ATOMS[name] if not set(atom.split('/')) & set(atoms)]
+        if missing:
+            raise ValueError('%s: residue %s %s of chain %s lacks the heavy atoms %s: complete the reference structure'
+                             % (path, name, number.strip(), chain, ' '.join(missing)))
+        known = {other for atom in HEAVY_ATOMS[name] for other in atom.split('/')} | set(TERMINAL_OXYGENS)
+        unknown = sorted(set(atoms) - known)
+        if unknown:
+            raise ValueError('%s: residue %s %s of chain %s has atoms that %s does not have, %s: the reference must be '
+                             'the protein, with the names of the atoms in the PDB' % (path, name, number.strip(), chain,
+                                                                                     name, ' '.join(unknown)))
 
 
 def check_domains(domains, chains):

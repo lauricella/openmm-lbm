@@ -47,9 +47,9 @@ network joins only beads of the same domain, never two chains (diffusion.py --he
 the details; the defaults and the rules of the domain options are in examples/README.md, Folded domains in the
 scripts).  Every bead of every chain receives the kick, and the output is that of all the beads together.
 
---reference FILE takes the elastic network and the surfaces of the folded domains from an all-atom structure of
-reference instead of the starting structure and --surface, as in diffusion.py (see its --help): the beads at the
-alpha carbons, the surfaces computed from the atoms of each chain, and the residues checked one by one.
+--reference FILE takes the elastic network of the folded domains from an all-atom structure of reference instead of
+the starting structure, and their surfaces too unless --surface is given, as in diffusion.py (see its --help): the
+beads at the alpha carbons, the surfaces computed from the atoms of each chain, and the residues checked one by one.
 
 --restrain I [I ...], --restrain-file FILE and --restrain-k hold some beads near their starting positions with
 harmonic restraints, as in diffusion.py (see its --help); those beads receive the kick too.
@@ -103,9 +103,9 @@ def parse_arguments():
                         help='surface of each residue in nm^2 for --pdb: one file, or one per chain in their order, '
                         '"-" for a chain without folded domain')
     parser.add_argument('--reference', metavar='PDB',
-                        help='all-atom reference structure of the folded domains: the elastic network and the surfaces '
-                        'come from it, the starting positions from the structure (as in diffusion.py); instead of '
-                        '--surface')
+                        help='all-atom reference structure of the folded domains: the elastic network and, without '
+                        '--surface, the surfaces come from it, the starting positions from the structure (as in '
+                        'diffusion.py)')
     parser.add_argument('--domains', metavar='FILE',
                         help='folded domains of every chain, one line per chain (as in diffusion.py), instead of '
                         '--domain')
@@ -149,8 +149,6 @@ def parse_arguments():
     if args.no_lb and args.fluid_fluctuations:
         parser.error('--fluid-fluctuations needs the fluid, so it cannot be used with --no-lb')
     preset = PRESETS[args.preset]
-    if args.surface and args.reference:
-        parser.error('--surface and --reference exclude each other: with --reference the surfaces come from its atoms')
     if (args.domains or args.enm_domains) and (args.domain or args.enm_domain):
         parser.error('give the domains either as ranges (--domain, --enm-domain) or as files (--domains, '
                      '--enm-domains), not both')
@@ -196,14 +194,14 @@ def main():
         names, chains, positions = cocomo2.read_beads(args.pdb)
     positions = cocomo2.centred(positions, box)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
-    if args.reference:                  # the geometry of the elastic network and the surfaces
+    if args.reference:                  # the geometry of the elastic network, and the surfaces without --surface
         reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
-        surfaces = cocomo2.residue_surfaces(residues, exposed) if exposed else None
     else:
         reference = positions
-        surfaces = cocomo2.read_surfaces(args.surface, chains) if exposed else None
     xi = None
     if exposed:
+        surfaces = (cocomo2.read_surfaces(args.surface, chains) if args.surface else
+                    cocomo2.residue_surfaces(residues, exposed))
         xi = cocomo2.exposure(names, surfaces, exposed, args.lam)
     pairs = cocomo2.elastic_network(reference, network)
     restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
@@ -251,7 +249,8 @@ def main():
             print('Folded domains %s; elastic network %s' % (
                 ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
             if args.reference:
-                print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed))
+                print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed,
+                                                args.surface))
             if restrained:
                 print(cocomo2.restraint_summary(restrained, args.restrain_k))
             if args.no_lb:

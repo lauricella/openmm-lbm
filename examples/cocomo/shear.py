@@ -99,8 +99,8 @@ Options (python shear.py --help lists them with their defaults):
               1 108 of SOD1), or --domains FILE and --enm-domains FILE (the domains of every chain, one line per
               chain; see above); the rules, the same in the four COCOMO2 scripts, are in examples/README.md
               (Folded domains in the scripts)
-  reference   --reference FILE (an all-atom structure of reference: the elastic network and the surfaces of the
-              folded domains come from it, the starting positions from the structure; instead of --surface): see
+  reference   --reference FILE (an all-atom structure of reference: the elastic network of the folded domains and,
+              without --surface, their surfaces come from it, the starting positions from the structure): see
               diffusion.py --help
   restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
               near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
@@ -128,6 +128,8 @@ Files written, with the prefix given by --output (default shear):
                              plane of nodes k = 0 ... n_z - 1 (nm/ps), averaged over x and y
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps; the same
                              command with --restart continues the run up to --steps (docs/user_guide/restart.md)
+  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
+                             when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid (density and velocity on the nodes) and the
                              beads (positions, velocities, masses) in VTK files for ParaView, in OpenMM units
@@ -137,8 +139,11 @@ Files written, with the prefix given by --output (default shear):
 """
 
 import argparse
+import hashlib
+import json
 import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -157,6 +162,7 @@ from initial_state import equilibrium_deviation          # noqa: E402
 
 DENSITY = 1000.0                   # kg/m^3, water: the default of --density
 STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
+INPUT_FILES = ('pdb', 'all_atom', 'reference', 'surface', 'domains', 'enm_domains', 'restrain_file')   # check_inputs()
 
 
 def parse_arguments():
@@ -226,9 +232,9 @@ def add_structure_arguments(parser):
                         'order of the chains, "-" for a chain without folded domain (default data/sod1.surface with '
                         'the default structure)')
     parser.add_argument('--reference', metavar='PDB',
-                        help='all-atom reference structure of the folded domains: the elastic network and the surfaces '
-                        'come from it, the starting positions from the structure (as in diffusion.py); instead of '
-                        '--surface')
+                        help='all-atom reference structure of the folded domains: the elastic network and, without '
+                        '--surface, the surfaces come from it, the starting positions from the structure (as in '
+                        'diffusion.py)')
     parser.add_argument('--domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                         help='folded domain, residues counted from 1: the exposure scaling and, without --enm-domain, '
                         'the elastic network (SOD1: 1 108)')
@@ -250,8 +256,6 @@ def add_structure_arguments(parser):
 
 def check_structure_arguments(parser, args):
     """The default structure, SOD1 with its two ranges, and the checks of the options of the structure."""
-    if args.surface and args.reference:
-        parser.error('--surface and --reference exclude each other: with --reference the surfaces come from its atoms')
     if (args.domains or args.enm_domains) and (args.domain or args.enm_domain):
         parser.error('give the domains either as ranges (--domain, --enm-domain) or as files (--domains, '
                      '--enm-domains), not both')
@@ -278,19 +282,23 @@ def build_structure(args):
     else:
         names, chains, positions = cocomo2.read_beads(args.pdb)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
-    if args.reference:                  # the geometry of the elastic network and the surfaces
+    if args.reference:                  # the geometry of the elastic network, and the surfaces without --surface
         reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
-        surfaces = cocomo2.residue_surfaces(residues, exposed) if exposed else None
     else:
         reference = positions
-        surfaces = cocomo2.read_surfaces(args.surface, chains) if exposed else None
+    if not exposed:
+        surfaces = None
+    elif args.surface:
+        surfaces = cocomo2.read_surfaces(args.surface, chains)
+    else:
+        surfaces = cocomo2.residue_surfaces(residues, exposed)
     xi = cocomo2.exposure(names, surfaces, exposed) if exposed else None
     pairs = cocomo2.elastic_network(reference, network)
     print('Structure %s: %d beads in %d chain(s); folded domains %s; elastic network %s' % (
         args.all_atom or args.pdb, len(names), len(cocomo2.chain_ranges(chains)),
         ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
     if args.reference:
-        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed))
+        print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed, args.surface))
     return names, chains, positions, cocomo2.chain_ranges(chains), xi, pairs
 
 
@@ -451,6 +459,49 @@ def truncate_pvd(file, lastTime):
         out.writelines(kept)
 
 
+def check_inputs(args, system):
+    """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
+    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
+    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
+    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
+    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
+    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    files = []
+    for key in INPUT_FILES:
+        value = getattr(args, key, None)
+        for path in value if isinstance(value, list) else [value]:
+            if path not in (None, '-'):
+                with open(path, 'rb') as data:
+                    files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
+    xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    name = args.output + '_inputs.json'
+    if not args.restart:
+        with open(name, 'w') as out:
+            json.dump(record, out, indent=1)
+        return
+    if not os.path.exists(name):
+        print('Warning: %s is missing: the inputs of the restart are not compared with those of the run' % name,
+              file=sys.stderr)
+        return
+    with open(name) as text:
+        saved = json.load(text)
+    before = [(option, digest) for option, path, digest in saved['files']]
+    now = [(option, digest) for option, path, digest in files]
+    if now != before:
+        given = [option for option, digest in before]
+        changed = ['%s %s%s' % (option, path, ' changed' if option in given else ', not given at the start')
+                   for option, path, digest in files if (option, digest) not in before]
+        changed += ['%s %s, not given now' % (option, path) for option, path, digest in saved['files']
+                    if option not in [option for option, digest in now]]
+        raise ValueError('the input files of the restart differ from those of the run, recorded in %s: %s; a restart '
+                         'needs the same files' % (name, ', '.join(changed) or 'their order'))
+    if record['system'] != saved['system']:
+        raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
+                         'files: an option that defines it has changed (the domains, the restraints, the box, the '
+                         'fluid, the temperature, the seed), or the scripts' % name)
+
+
 def truncate(file, lastValue, column=0):
     """Remove from a text file of reports the lines whose first column is beyond lastValue."""
     if not os.path.exists(file):
@@ -540,6 +591,7 @@ def main():
         print('Wall potential %s of the faces z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
             args.wall_potential, -0.5*dx, (nodes[2] - 0.5)*dx, args.wall_epsilon, args.wall_sigma))
 
+    check_inputs(args, system)
     checkpointFile = args.output + '.chk'
     reference = positions
     if args.restart:

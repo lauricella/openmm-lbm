@@ -74,8 +74,8 @@ Options (python poiseuille.py --help lists them with their defaults):
               --domains FILE and --enm-domains FILE (the domains of every chain, one line per chain,
               "FIRST LAST, FIRST LAST" counted from 1 inside the chain or "-" for none): see shear.py --help and
               examples/README.md (Folded domains in the scripts)
-  reference   --reference FILE (an all-atom structure of reference: the elastic network and the surfaces of the
-              folded domains come from it, the starting positions from the structure; instead of --surface): see
+  reference   --reference FILE (an all-atom structure of reference: the elastic network of the folded domains and,
+              without --surface, their surfaces come from it, the starting positions from the structure): see
               diffusion.py --help
   restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
               near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
@@ -109,6 +109,8 @@ Files written, with the prefix given by --output (default poiseuille):
                              nodes k = 0 ... n_z - 1 (nm/ps), averaged over x and y; the solid plane k = 0 has zero
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps; the same command
                              with --restart continues the run up to --steps (docs/user_guide/restart.md)
+  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
+                             when they differ (shear.check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid (density and velocity on the nodes) and the
                              beads in VTK files for ParaView, in OpenMM units (openmmlbm.LBMVTKReporter); open
@@ -128,7 +130,7 @@ import openmmlbm
 from openmmlbm import LBMForce
 
 import cocomo2
-from shear import (STENCILS, MotionReporter, ProfileReporter, add_structure_arguments, build_structure,
+from shear import (STENCILS, MotionReporter, ProfileReporter, add_structure_arguments, build_structure, check_inputs,
                    check_structure_arguments, check_wall_arguments, motion_files, select_platform, truncate,
                    truncate_pvd, wall_potential)
 
@@ -323,6 +325,7 @@ def main():
         print('Wall potential %s of the walls z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
             args.wall_potential, walls[0], walls[1], args.wall_epsilon, args.wall_sigma))
 
+    check_inputs(args, system)
     checkpointFile = args.output + '.chk'
     if args.restart:
         openmmlbm.loadCheckpoint(checkpointFile, simulation.context, force)

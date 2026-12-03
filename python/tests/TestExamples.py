@@ -903,8 +903,10 @@ def test_structure_options(tmp_path):
 
 def test_reference_structure(tmp_path):
     """The reference structure in cocomo2.py and opep8.py, the same functions copied: read_reference() places the
-    particles of 1UBQ as the model does; it stops, with the same message in both models, at a coarse-grained file,
-    at other chains, at another sequence, at a missing heavy atom, at a domain outside one chain and without domains;
+    particles of 1UBQ as the model does, also with the names of CHARMM and GROMACS for the C-terminal oxygens and
+    CD1 of ILE; it stops, with the same message in both models, at a coarse-grained file, at other chains, at another
+    sequence, at a missing heavy atom (also when a terminal oxygen is added in its place), at an atom that the residue
+    does not have, at a domain outside one chain and without domains;
     residue_surfaces() gives the surfaces of surface.py, of each chain alone, and NaN for a chain without folded
     domain; domain_rmsd() is zero for a moved and rotated copy, not for its mirror image, and the exact value for a
     scaled copy."""
@@ -917,16 +919,27 @@ def test_reference_structure(tmp_path):
     opep8 = _opep8()
     for name in ('read_residues', 'read_reference', 'check_reference', 'check_domains', 'domain_rmsd'):
         assert inspect.getsource(getattr(cocomo2, name)) == inspect.getsource(getattr(opep8, name)), name
-    assert cocomo2.HEAVY_ATOMS == opep8.HEAVY_ATOMS
+    assert cocomo2.HEAVY_ATOMS == opep8.HEAVY_ATOMS and cocomo2.TERMINAL_OXYGENS == opep8.TERMINAL_OXYGENS
     ubq = os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb')
     names, chains, alpha = cocomo2.alpha_carbon_beads(ubq)
+    atoms = [line for line in open(ubq) if line.startswith('ATOM')]
+    def renamed(path, names):
+        """1UBQ with the atoms renamed: names maps (residue name, atom name) to the new atom name; of the GLY, only
+        the last residue, 76."""
+        path.write_text(''.join(line[:12] + '%-4s' % (' ' + names[(line[17:20], line[12:16].strip())])
+                                + line[16:] if (line[17:20], line[12:16].strip()) in names and
+                                (line[17:20] != 'GLY' or line[22:26] == '  76') else line for line in atoms))
+        return str(path)
+    charmm = renamed(tmp_path/'charmm.pdb', {('ILE', 'CD1'): 'CD', ('GLY', 'O'): 'OT1', ('GLY', 'OXT'): 'OT2'})
+    gromacs = renamed(tmp_path/'gromacs.pdb', {('GLY', 'O'): 'OC1', ('GLY', 'OXT'): 'OC2'})
     for module, beads in ((cocomo2, alpha), (opep8, opep8.side_chain_beads(ubq)[2])):
-        reference, residues = module.read_reference(ubq, names, chains, [(1, 72)])
-        assert np.array_equal(reference, beads) and len(residues) == 76
+        for path in (ubq, charmm, gromacs):
+            reference, residues = module.read_reference(path, names, chains, [(1, 72)])
+            assert np.array_equal(reference, beads) and len(residues) == 76, path
+    assert open(charmm).read().count(' CD  ILE') == 7 and ' OT2 GLY A  76' in open(charmm).read()
     # The surfaces: those of surface.py; with two chains, each alone, and none for a chain without folded domain.
     areas = surface.residue_areas(ubq)[0]
     assert np.array_equal(cocomo2.residue_surfaces(cocomo2.read_residues(ubq), [(1, 72)]), areas)
-    atoms = [line for line in open(ubq) if line.startswith('ATOM')]
     two = tmp_path/'two.pdb'                             # chain B: chain A moved by 1 nm, the two in contact
     two.write_text(''.join(atoms) + ''.join(line[:21] + 'B' + line[22:30] + '%8.3f' % (float(line[30:38]) + 10.0) +
                                             line[38:] for line in atoms))
@@ -955,7 +968,16 @@ def test_reference_structure(tmp_path):
     same_error(mutant, 'residue VAL 3 of chain A is ILE in the structure (its residue 3)')
     incomplete = tmp_path/'incomplete.pdb'
     incomplete.write_text(''.join(line for line in atoms if line[12:26] != ' NZ  LYS A   6'))
-    same_error(incomplete, 'residue LYS 6 of chain A has 8 heavy atoms, and a complete LYS 9')
+    same_error(incomplete, 'residue LYS 6 of chain A lacks the heavy atoms NZ')
+    oxt = [line for line in atoms if line[12:26] == ' O   LYS A   6'][0]
+    incomplete.write_text(''.join(line + (oxt.replace(' O   LYS', ' OXT LYS') if line == oxt else '')
+                                  for line in atoms if line[12:26] != ' NZ  LYS A   6'))
+    same_error(incomplete, 'residue LYS 6 of chain A lacks the heavy atoms NZ')     # 9 heavy atoms, OXT for NZ
+    extra = tmp_path/'extra.pdb'
+    glycine = [line for line in atoms if line[12:26] == ' CA  GLY A  10'][0]
+    extra.write_text(''.join(line + (glycine.replace(' CA  GLY', ' CB  GLY') if line == glycine else '')
+                             for line in atoms))
+    same_error(extra, 'residue GLY 10 of chain A has atoms that GLY does not have, CB')
     same_error(ubq, 'the folded domain 1-80 does not lie inside one chain', [(1, 72), (1, 80)])
     same_error(two, 'the folded domain 70-80 does not lie inside one chain', [(70, 80)], (names*2, ['A']*76 + ['B']*76))
     same_error(ubq, 'there are none', [])
@@ -989,9 +1011,9 @@ def test_reference_options(tmp_path, monkeypatch, script, arguments, model):
     """--reference in the four COCOMO2 scripts and in opep/main.py, on the System that the script builds: the
     elastic network takes its distances from the reference, 1UBQ, with the particles placed as the model places them,
     and in COCOMO2 the exposure takes the surfaces of its atoms, as surface.py; both are the same whether the run starts
-    from the particles of COCOMO2 or of OPEP8.  Without --reference the network follows the starting structure, as
-    before.  --surface with --reference, --reference without folded domains and a reference with other residues stop
-    the script."""
+    from the particles of COCOMO2 or of OPEP8; with --surface too, the exposure takes the surfaces of --surface.
+    Without --reference the network follows the starting structure, as before.  --reference without folded domains
+    and a reference with other residues stop the script."""
     import runpy
     import numpy as np
     sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
@@ -1038,16 +1060,127 @@ def test_reference_options(tmp_path, monkeypatch, script, arguments, model):
     assert [pair[:2] for pair in pairs] == [pair[:2] for pair in before] != [pair[:2] for pair in expected]
     assert np.allclose([pair[2] for pair in pairs], [pair[2] for pair in before], rtol=0, atol=1e-12)
     if model == 'cocomo2':
-        monkeypatch.setattr(sys, 'argv', [script] + arguments + ['--pdb', 'side.pdb', '--reference', ubq,
-                                                                 '--surface', 'ubq.surface'] + domain)
-        with pytest.raises(SystemExit):
-            runpy.run_path(os.path.join(EXAMPLES, script), run_name='__main__')
+        values = build(['--pdb', 'side.pdb', '--reference', ubq, '--surface', 'ubq.surface'] + domain)
+        assert values[4] == expected
+        assert np.array_equal(values[3], cocomo2.exposure(names, np.loadtxt('ubq.surface'), [(1, 72)]))
+        assert not np.array_equal(values[3], cocomo2.exposure(names, areas, [(1, 72)]))   # rounded to 0.001 nm^2
     for extra, phrase in ((['--pdb', 'side.pdb', '--reference', ubq], 'there are none'),
                           (['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--reference', ubq,
                             '--domain', '1', '108'], 'the reference must hold the chains of the structure')):
         monkeypatch.setattr(sys, 'argv', [script, '--platform', 'Reference'] + arguments + extra)
         with pytest.raises(ValueError, match=phrase):
             runpy.run_path(os.path.join(EXAMPLES, script), run_name='__main__')
+
+
+def test_structure_checks(tmp_path):
+    """The checks of the structures and of the domains, with or without --reference: an all-atom reader stops at a
+    file with one record per residue, in both models and in the scripts; OPEP8 leaves the C-terminal oxygens of
+    CHARMM (OT1, OT2) and GROMACS (OC1, OC2) out of the side chain, as OXT; a folded domain beyond the structure or
+    across two chains stops folded_domains() and the five scripts."""
+    import numpy as np
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import cocomo2
+    opep8 = _opep8()
+    ubq = os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb')
+    names, chains, alpha = cocomo2.alpha_carbon_beads(ubq)
+    beads = tmp_path/'beads.pdb'
+    cocomo2.write_beads(str(beads), names, chains, alpha)
+    for reader in (cocomo2.alpha_carbon_beads, opep8.side_chain_beads):
+        with pytest.raises(ValueError, match='one record per residue: it is not an all-atom file .* --pdb'):
+            reader(str(beads))
+    # The C-terminal oxygens of residue 72 of 1UBQ, cut after it: O and OXT, OT1 and OT2, OC1 and OC2.
+    atoms = [line for line in open(ubq) if line.startswith('ATOM') and int(line[22:26]) <= 72]
+    oxygen = [line for line in atoms if line[12:26] == ' O   ARG A  72'][0]
+    second = oxygen[:12] + ' OXT' + oxygen[16:30] + '%8.3f' % (float(oxygen[30:38]) + 1.2) + oxygen[38:]
+    particles = []
+    for first, other in (('O', 'OXT'), ('OT1', 'OT2'), ('OC1', 'OC2')):
+        path = tmp_path/('end_%s.pdb' % other)
+        path.write_text(''.join(atoms).replace(oxygen, oxygen.replace(' O   ARG', ' %-3s ARG' % first) +
+                                               second.replace(' OXT ARG', ' %-3s ARG' % other)))
+        particles.append(opep8.side_chain_beads(str(path))[2])
+    assert np.array_equal(particles[0], particles[1]) and np.array_equal(particles[0], particles[2])
+    assert np.array_equal(particles[0], opep8.side_chain_beads(ubq)[2][:72])
+    # The domains.
+    two = ['A']*76 + ['B']*76
+    for domain, structure in (((1, 80), chains), ((70, 80), two), ((0, 5), chains)):
+        with pytest.raises(ValueError, match='does not lie inside one chain'):
+            cocomo2.folded_domains(structure, domain=domain)
+        with pytest.raises(ValueError, match='does not lie inside one chain'):
+            cocomo2.folded_domains(structure, domain=(1, 70), enm_domain=domain)
+    assert cocomo2.folded_domains(two, domain=(77, 152)) == ([(77, 152)], [(77, 152)])
+    surface = os.path.join(EXAMPLES, 'cocomo', 'data', 'ubiquitin.surface')
+    for script, arguments in (
+            ('cocomo/diffusion.py', ['--preset', 'smoke', '--box', '10', '--steps', '10', '--report', '10',
+                                     '--surface', surface]),
+            ('cocomo/kick.py', ['--nodes', '24', '--steps', '5', '--surface', surface]),
+            ('cocomo/shear.py', ['--box', '10', '10', '--height', '12', '--steps', '10', '--report', '10',
+                                 '--surface', surface]),
+            ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12', '--steps', '10', '--report', '10',
+                                      '--surface', surface]),
+            ('opep/main.py', ['--box', '10', '--steps', '10', '--report', '10'])):
+        command = [sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference'] + arguments
+        result = subprocess.run(command + ['--all-atom', ubq, '--domain', '1', '80'], cwd=tmp_path,
+                                capture_output=True, text=True, timeout=600)
+        assert result.returncode != 0 and 'the folded domain 1-80 does not lie inside one chain' in result.stderr, \
+            script + result.stderr[-500:]
+        result = subprocess.run(command + ['--all-atom', str(beads), '--domain', '1', '72'], cwd=tmp_path,
+                                capture_output=True, text=True, timeout=600)
+        assert result.returncode != 0 and 'one record per residue' in result.stderr, script + result.stderr[-500:]
+
+
+RESTART_RUNS = [
+    # script, arguments, the starting structure (the particles of the other model)
+    ('cocomo/diffusion.py', ['--preset', 'smoke', '--box', '10'], 'side.pdb'),
+    ('cocomo/shear.py', ['--box', '10', '10', '--height', '12'], 'side.pdb'),
+    ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12'], 'side.pdb'),
+    ('opep/main.py', ['--preset', 'smoke'], 'alpha.pdb'),
+]
+
+
+@pytest.mark.parametrize('script,arguments,start', RESTART_RUNS, ids=[run[0] for run in RESTART_RUNS])
+def test_restart_inputs(tmp_path, script, arguments, start):
+    """<prefix>_inputs.json in diffusion.py, shear.py, poiseuille.py and opep/main.py: a run records the SHA-256 of
+    its input files and of its System; a restart with the same options and files continues, one with another
+    restraint (the same files, another System) or with a changed reference stops, and one without the record warns;
+    check_inputs() is the same code in the three scripts that have it."""
+    import ast
+    import json
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import cocomo2
+    opep8 = _opep8()
+    ubq = os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb')
+    names, chains, alpha = cocomo2.alpha_carbon_beads(ubq)
+    cocomo2.write_beads(str(tmp_path/'alpha.pdb'), names, chains, alpha)
+    opep8.write_beads(str(tmp_path/'side.pdb'), names, chains, opep8.side_chain_beads(ubq)[2])
+    reference = open(ubq).read()
+    (tmp_path/'ref.pdb').write_text(reference)
+    command = [sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference', '--report', '10',
+               '--checkpoint', '10', '--output', 'run', '--pdb', start, '--reference', 'ref.pdb', '--domain', '1',
+               '72'] + arguments
+    def run(extra):
+        return subprocess.run(command + extra, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    result = run(['--steps', '10'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = json.loads((tmp_path/'run_inputs.json').read_text())
+    assert [entry[:2] for entry in record['files']] == [['--pdb', start], ['--reference', 'ref.pdb']]
+    assert len(record['system']) == 64
+    result = run(['--steps', '20', '--restart'])
+    assert result.returncode == 0 and 'Restarted from run.chk at step 10' in result.stdout, result.stderr
+    result = run(['--steps', '30', '--restart', '--restrain', '3'])
+    assert result.returncode != 0 and 'the System of the restart differs from that of the run' in result.stderr
+    (tmp_path/'ref.pdb').write_text(reference.replace('  27.340  24.430   2.614', '  27.341  24.430   2.614'))
+    result = run(['--steps', '30', '--restart'])
+    assert result.returncode != 0 and '--reference ref.pdb changed' in result.stderr, result.stderr
+    (tmp_path/'ref.pdb').write_text(reference)
+    (tmp_path/'run_inputs.json').unlink()
+    result = run(['--steps', '30', '--restart'])
+    assert result.returncode == 0 and 'run_inputs.json is missing' in result.stderr, result.stderr
+    sources = set()
+    for name in ('cocomo/diffusion.py', 'cocomo/shear.py', 'opep/main.py'):
+        text = open(os.path.join(EXAMPLES, name)).read()
+        function = [node for node in ast.parse(text).body if getattr(node, 'name', '') == 'check_inputs'][0]
+        sources.add(ast.get_source_segment(text, function))
+    assert len(sources) == 1
 
 
 RESTRAINT_RUNS = [

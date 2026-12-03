@@ -32,8 +32,8 @@ the crystal structure of the protein, when the starting positions come from else
 whose particles sit at the alpha carbons, or a condensate): the particles are placed in it as with --all-atom, at the
 centres of the side chains, and the elastic network takes its distances from it (opep8.read_reference()).  The
 reference must hold the residues of the structure one by one: the same chains in the same order, with the same
-identifiers and lengths, the same amino acids, and every residue with all its heavy atoms; every folded domain must
-lie inside one chain.  Otherwise the script stops and says where.  It prints the RMSD of every folded domain between
+identifiers and lengths, the same amino acids, and every residue with its heavy atoms, by name, and no others; every
+folded domain must lie inside one chain, with or without a reference.  Otherwise the script stops and says where.  It prints the RMSD of every folded domain between
 the starting structure and the reference.  The starting positions, and the anchors of the restraints, still come
 from --pdb or --all-atom.  A restart reads the reference again: give it the same options.
 
@@ -59,16 +59,23 @@ NearestNode; <preset>_lb_off with --no-lb):
                              ../cocomo/msd.py); with several chains also <prefix>_com_<k>.txt for chain k = 1, 2, ...
   <prefix>_final.xml, <prefix>_fluid.npz   final state of the particles and of the fluid
   <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps
+  <prefix>_inputs.json       SHA-256 of the input files and of the System, written at the start; a restart stops
+                             when they differ (check_inputs())
   <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
                              with --vtk N, every N steps, the fluid and the particles for ParaView
 
 A long run can be split into several jobs: run the same command with --restart.  The run continues from the last
 checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files are cut at
-the step of the checkpoint and continued, and the trajectory continues in a new file, <prefix>_<step>.dcd.
+the step of the checkpoint and continued, and the trajectory continues in a new file, <prefix>_<step>.dcd.  The
+restart builds the System again and compares it, and the input files, with those recorded at the start in
+<prefix>_inputs.json: a structure, reference, domain or restraint changed in between stops it.
 """
 
 import argparse
+import hashlib
+import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -80,6 +87,7 @@ import opep8
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
+INPUT_FILES = ('pdb', 'all_atom', 'reference', 'surface', 'domains', 'enm_domains', 'restrain_file')   # check_inputs()
 
 # The parameters of a run without preset, and the parameter sets.
 DEFAULTS = dict(box=20.0, friction=10.0, viscosity=0.696, dt=0.01, steps=1000, report=100)
@@ -242,6 +250,49 @@ class FluidTemperatureReporter:
         print('%d %.2f' % (simulation.currentStep, temperature), file=self._out, flush=True)
 
 
+def check_inputs(args, system):
+    """Record the inputs of a run in <prefix>_inputs.json, and compare those of a restart with them: a restart must
+    build the System of the run again (docs/user_guide/restart.md).  The record holds the SHA-256 of the input files
+    (--pdb, --all-atom, --reference, --surface, --domains, --enm-domains, --restrain-file, those that the script
+    has) and of the System, serialized without the version of OpenMM, which holds the elastic network, the exposure,
+    the anchors of the restraints and the parameters of the fluid.  A new run writes the record; a restart stops when
+    a file or the System differs, and warns when the record is missing (a run started before it existed)."""
+    files = []
+    for key in INPUT_FILES:
+        value = getattr(args, key, None)
+        for path in value if isinstance(value, list) else [value]:
+            if path not in (None, '-'):
+                with open(path, 'rb') as data:
+                    files.append(['--' + key.replace('_', '-'), path, hashlib.sha256(data.read()).hexdigest()])
+    xml = re.sub(r' openmmVersion="[^"]*"', '', mm.XmlSerializer.serialize(system))
+    record = {'files': files, 'system': hashlib.sha256(xml.encode()).hexdigest()}
+    name = args.output + '_inputs.json'
+    if not args.restart:
+        with open(name, 'w') as out:
+            json.dump(record, out, indent=1)
+        return
+    if not os.path.exists(name):
+        print('Warning: %s is missing: the inputs of the restart are not compared with those of the run' % name,
+              file=sys.stderr)
+        return
+    with open(name) as text:
+        saved = json.load(text)
+    before = [(option, digest) for option, path, digest in saved['files']]
+    now = [(option, digest) for option, path, digest in files]
+    if now != before:
+        given = [option for option, digest in before]
+        changed = ['%s %s%s' % (option, path, ' changed' if option in given else ', not given at the start')
+                   for option, path, digest in files if (option, digest) not in before]
+        changed += ['%s %s, not given now' % (option, path) for option, path, digest in saved['files']
+                    if option not in [option for option, digest in now]]
+        raise ValueError('the input files of the restart differ from those of the run, recorded in %s: %s; a restart '
+                         'needs the same files' % (name, ', '.join(changed) or 'their order'))
+    if record['system'] != saved['system']:
+        raise ValueError('the System of the restart differs from that of the run, recorded in %s, with the same input '
+                         'files: an option that defines it has changed (the domains, the restraints, the box, the '
+                         'fluid, the temperature, the seed), or the scripts' % name)
+
+
 def truncate(file, lastValue, column=0):
     """Remove from a text file of reports the lines whose first column is beyond lastValue."""
     if not os.path.exists(file):
@@ -266,6 +317,7 @@ def main():
         opep8.write_beads(args.write_beads, names, chains, positions, args.box)
     domains = opep8.read_domains(args.domains, chains) if args.domains else (
         [tuple(args.domain)] if args.domain else [])
+    opep8.check_domains(domains, chains)
     if args.reference:                  # the geometry of the elastic network
         reference, residues = opep8.read_reference(args.reference, names, chains, domains)
     else:
@@ -334,6 +386,7 @@ def main():
             dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
             args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
 
+    check_inputs(args, system)
     checkpointFile = args.output + '.chk'
     if args.restart:
         # Positions, velocities, time, step count and random numbers come from the checkpoint; for a System

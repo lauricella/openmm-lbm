@@ -60,6 +60,21 @@ versions the API may still change.
   `cocomo2.residue_surfaces()`; `alpha_carbon_beads()` and `opep8.side_chain_beads()` read the file with
   `read_residues()`, with the same results. Without `--reference` the runs are those of before, file by file. Tests
   of the functions of both models, of the System that the five scripts build, and of the restart with a reference.
+- Checks of the structures and of the restart in the same scripts, after a review:
+  - `--all-atom`, and `--reference`, stop at a file with one record per residue, which is not all-atom (it is read
+    with `--pdb`); before, COCOMO2 took it as alpha carbons without a word.
+  - OPEP8 leaves the C-terminal oxygens of CHARMM (OT1, OT2) and GROMACS (OC1, OC2) out of the side chain, as OXT.
+  - Every folded domain, a range or a line of a file, must lie inside one chain of the structure, also without
+    `--reference` (`check_domains()`); before, a range beyond the structure or across two chains was taken as given.
+  - `check_reference()` checks the heavy atoms of every residue by their names in the PDB (`HEAVY_ATOMS`), with the
+    names of CHARMM and GROMACS for the C-terminal oxygens and CD for CD1 of ILE, and refuses other atoms, so that a
+    terminal oxygen cannot take the place of a missing atom.
+  - `--surface` and `--reference` can be given together: the elastic network comes from the reference and the
+    surfaces from `--surface`, for example those of a complex; without `--surface` they come from the reference.
+  - `diffusion.py`, `shear.py`, `poiseuille.py` and `opep/main.py` write `<prefix>_inputs.json`, the SHA-256 of the
+    input files and of the System, at the start of a run; a restart stops when they differ, so that a structure,
+    reference, surface, domain or restraint cannot change silently between two jobs of a run (`check_inputs()`).
+  The runs with valid inputs are those of before, file by file, apart from the new file `<prefix>_inputs.json`.
 
 ## 0.6.7 (2026-12-01)
 

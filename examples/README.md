@@ -65,14 +65,15 @@ The output files are written in the current directory. Options common to the sim
   particles stay coupled to the fluid
   ([Particles held in place](../docs/user_guide/api_reference.md#particles-held-in-place)), and the scripts print a
   line that starts with `Restraints:`. With `--restart` give the same options: the anchors come again from the
-  structure and the box. The functions are `restrained_particles()` and `restraint_force()` of `cocomo2.py` and
-  `opep8.py`; in `opep/main.py` the restraints are in force group 4, apart from the energies of the model printed
-  around the minimization.
+  structure and the box, and the restart stops if they have changed (`<prefix>_inputs.json`, see
+  [the reference structure](#the-reference-structure-of-the-folded-domains), Restart). The functions are
+  `restrained_particles()` and `restraint_force()` of `cocomo2.py` and `opep8.py`; in `opep/main.py` the restraints
+  are in force group 4, apart from the energies of the model printed around the minimization.
 - `--reference FILE`: in the same scripts, an all-atom structure of reference for the folded domains, for example the
   crystal structure of the protein: the elastic network takes its distances from it, mapped as the model of the run
-  maps a structure, and in COCOMO2 the exposure scaling takes the surfaces of its atoms, while the starting positions
-  still come from the structure. The scripts check that it holds the residues of the structure one by one and print
-  a line that starts with `Reference`. See
+  maps a structure, and in COCOMO2, unless `--surface` is given, the exposure scaling takes the surfaces of its atoms,
+  while the starting positions still come from the structure. The scripts check that it holds the residues of the
+  structure one by one and print a line that starts with `Reference`. See
   [the reference structure of the folded domains](#the-reference-structure-of-the-folded-domains).
 - `--temperature T`: temperature in K. Every simulation script has it, also those that run without noise by
   default. At $`T = 0`$ there is nothing stochastic, no random force on the particles and no thermal fluctuations of
@@ -186,7 +187,10 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   fluid included, in `<prefix>.chk`. If the run stops, for example at the time limit of a job, the same
   command with `--restart` continues it from the last checkpoint up to `--steps`, exactly as an
   uninterrupted run: the text files are cut at the checkpoint and continued, and the trajectory continues in
-  `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md).
+  `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops
+  if the input files or the System differ from those that the run recorded at its start in `<prefix>_inputs.json`
+  (the same in `shear.py`, `poiseuille.py` and `opep/main.py`; see
+  [the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - `--domain FIRST LAST` chooses the folded domain (residues counted from 1, both included): the residues whose
   nonbonded terms are scaled by their solvent exposure and, unless `--enm-domain` is also given, the residues
   joined by the elastic network. The defaults of every preset and the rules of these options, the same in the four
@@ -196,8 +200,8 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   proteins, each with its own folded domains (`--domains FILE`): see
   [several proteins in one structure](#several-proteins-in-one-structure). `--all-atom FILE` instead of `--pdb`
   reads an all-atom structure, with a bead at the alpha carbon of every residue (see
-  [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue)). `--reference FILE` instead of
-  `--surface` takes the elastic network and the surfaces of the folded domains from an all-atom structure of
+  [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue)). `--reference FILE` takes the elastic
+  network of the folded domains, and their surfaces unless `--surface` is given, from an all-atom structure of
   reference ([the reference structure](#the-reference-structure-of-the-folded-domains)).
 
 ### cocomo/kick.py
@@ -391,8 +395,8 @@ each folded protein held by its own elastic network.
 - **Surfaces.** `--surface` takes one file with the surface of every residue of the structure, or one file per chain
   in the order of the chains, with `-` in place of the file of a chain without folded domain. Each file has one value
   per residue, in nm² (`surface.py` writes it from the all-atom structure of the protein). A folded domain on a chain
-  given `-` is an error. With `--reference` the surfaces come instead from the atoms of the reference, chain by chain
-  ([the reference structure](#the-reference-structure-of-the-folded-domains)).
+  given `-` is an error. With `--reference` and without `--surface` the surfaces come from the atoms of the reference,
+  chain by chain ([the reference structure](#the-reference-structure-of-the-folded-domains)).
 - **Output by chain.** With more than one chain, `diffusion.py` also writes `<prefix>_com_<k>.txt`, the centre of
   mass of chain $`k`$, which `msd.py` reads like `<prefix>_com.txt`; `shear.py` and `poiseuille.py` write
   `<prefix>_motion_<k>.txt`, the motion and rotation of chain $`k`$, instead of `<prefix>_motion.txt`. `kick.py`
@@ -428,7 +432,8 @@ The COCOMO2 scripts and `opep/main.py` read a structure in two forms, given by t
   atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO (`opep8.side_chain_beads()`). Only the ATOM
   records of the first model are read, with the first alternate location. A residue is a chain identifier (or segment
   identifier) with a residue number and an insertion code; a residue whose records come back after those of other
-  residues, as in two chains with the same identifier one after the other, is an error.
+  residues, as in two chains with the same identifier one after the other, is an error, and so is a file with one
+  record per residue, which is not all-atom (it is read with `--pdb`).
 - `--pdb FILE`, one particle per residue from any source, whatever the name of its atoms (`read_beads()`): the
   positions are used as they are. A file with more than one record for a residue (same chain, residue number and
   insertion code), as an all-atom file, stops the script with a pointer to `--all-atom`; a residue number that comes
@@ -471,12 +476,17 @@ keeps that geometry in its folded domains.
   chain alone, the other chains left out as with `surface.py --chain`: the exposure describes the folded structure of
   each protein, and the contacts between proteins are the nonbonded terms of the model (`residue_surfaces()`). Only
   the chains with a folded domain are computed. On 1UBQ the surfaces are those of `surface.py`, value by value.
-  `--surface` and `--reference` exclude each other.
+  `--surface`, if given, gives the surfaces instead, while the elastic network still comes from the reference: for
+  example the surfaces of a complex, computed by `surface.py` with all its chains, whose contacts then hide part of
+  the surface.
 - **Checks.** The reference must hold the residues of the structure one by one: the same chains in the same order,
   with the same identifiers (segment identifier, or chain identifier) and the same lengths, the same amino acid at
-  every position, and every residue with all its heavy atoms (a terminal OXT may be added); a file with one record per
-  residue is refused. Every folded domain, of the exposure and of the elastic network, must lie inside one chain.
-  Otherwise the script stops and says where (`check_reference()`, `check_domains()`). Residue numbers are not
+  every position, and every residue with its heavy atoms, by their names in the PDB, and no others but the second
+  oxygen of the C-terminal residue. The C-terminal oxygens may also have the names of CHARMM (OT1, OT2) or of
+  GROMACS (OC1, OC2), and CD1 of ILE the name CD of CHARMM (`HEAVY_ATOMS`, `TERMINAL_OXYGENS`). A file with one
+  record per residue is refused. Every folded domain, of the exposure and of the elastic network, must lie inside one
+  chain (this holds without `--reference` too). Otherwise the script stops and says where (`check_reference()`,
+  `check_domains()`). Residue numbers are not
   compared, since `--write-beads` numbers the residues from 1 in each chain. A reference with missing residues, for
   example the disordered tails that a crystal structure lacks, or with missing atoms, must be completed first.
 - **Several proteins.** The reference holds every chain of the structure. Since the elastic network and the surfaces
@@ -487,7 +497,12 @@ keeps that geometry in its folded domains.
   (`domain_rmsd()`; the mean and the largest for more than three domains). It includes the difference of the mappings:
   ubiquitin started from the beads of the other model gives 0.264 nm over the domain 1-72.
 - **Restart.** The System is built again from the same files: give `--restart` the same `--reference`. The anchors
-  of the restraints are the starting positions, not the reference.
+  of the restraints are the starting positions, not the reference. `diffusion.py`, `shear.py`, `poiseuille.py` and
+  `opep/main.py` write at the start of a run `<prefix>_inputs.json`, with the SHA-256 of the input files (`--pdb`,
+  `--all-atom`, `--reference`, `--surface`, `--domains`, `--enm-domains`, `--restrain-file`) and of the System,
+  serialized without the version of OpenMM; a restart stops when a file or the System differs, so that a reference,
+  a surface, a domain or the anchors of the restraints cannot change silently between the jobs of a run. Without
+  the record, a run started before it existed, the restart only warns.
 - Without `--reference` the runs are those of before, file by file.
 
 For example, ubiquitin with the beads of COCOMO2 (at the alpha carbons, `ubq_cocomo.pdb`, from a COCOMO2 run) continued
@@ -570,6 +585,8 @@ Options:
 - Ranges and files cannot be mixed. With `--pdb` nothing comes from the default structure: a structure without domain
   options is a disordered protein (no exposure scaling, no elastic network), and a structure with folded domains
   needs `--surface` or `--reference`.
+- Every domain, a range or a line of a file, must lie inside one chain of the structure: a range that crosses from
+  one chain to the next, or goes beyond the structure, stops the script (`check_domains()`).
 - SOD1 has two different default ranges, 1-108 for the exposure and 2-109 for the elastic network; `--domain 1 110`
   gives one range of the whole chain to both.
 
@@ -592,7 +609,9 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
 ```
 
 - **Structure.** `--all-atom` reads an all-atom PDB file and puts one particle per residue at the geometric centre of
-  the heavy atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO. Only the ATOM records of the first
+  the heavy atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO. The side chain is every heavy atom
+  but N, CA, C, O and the C-terminal oxygens, OXT, or OT1 and OT2 in the files of CHARMM, OC1 and OC2 in those of
+  GROMACS. Only the ATOM records of the first
   model are read; hydrogens and alternate locations other than the first are left out. Missing residues are not
   detected: the particles on the two sides of a gap are bonded. `--write-beads` writes the particles, centred in the
   box, to a PDB file that `--pdb` reads back with `read_beads()`, the same as in `cocomo2.py`. The chains follow the
@@ -638,10 +657,13 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   `<prefix>_temperature.txt`, `<prefix>_com.txt` and, with several chains, `<prefix>_com_<k>.txt`, the input of
   `cocomo/msd.py`; `<prefix>_fluid_temperature.txt` with a fluctuating fluid; the final state in
   `<prefix>_final.xml` and `<prefix>_fluid.npz`; the checkpoint `<prefix>.chk` every `--checkpoint` steps (default
-  100 reports); with `--vtk N` the fluid and the particles for ParaView.
+  100 reports); `<prefix>_inputs.json`, the SHA-256 of the input files and of the System, which a restart checks;
+  with `--vtk N` the fluid and the particles for ParaView.
 - **Restart.** The same command with `--restart` continues from the last checkpoint up to `--steps`, as an
   uninterrupted run would: the text files are cut at the step of the checkpoint and continued, and the trajectory
-  continues in `<prefix>_<step>.dcd`.
+  continues in `<prefix>_<step>.dcd`. The restart stops if the input files or the System differ from those recorded
+  at the start in `<prefix>_inputs.json` ([the reference structure](#the-reference-structure-of-the-folded-domains),
+  Restart).
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
 - **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,
