@@ -108,6 +108,48 @@ def test_kick_repeats(tmp_path):
     assert np.all(three[:, 9] < 1e-12)         # zero up to the rounding of the mean of equal numbers
 
 
+STENCIL_RUNS = [
+    # script, arguments, default density (kg/m^3), file compared (None: the state reports on the standard output)
+    ('cocomo/diffusion.py', ['--preset', 'smoke', '--box', '10', '--steps', '20', '--report', '10', '--output', 'run'],
+     '1000', 'run_com.txt'),
+    ('cocomo/kick.py', ['--preset', 'peptide', '--nodes', '24', '--steps', '5', '--output', 'run.txt'], '993', 'run.txt'),
+    ('cocomo/shear.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10', '--output', 'run'],
+     '1000', 'run_motion.txt'),
+    ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10', '--output',
+                              'run'], '1000', 'run_motion.txt'),
+    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
+                       '--report', '5'], '1000', None),
+]
+
+
+@pytest.mark.parametrize('script,arguments,density,output', STENCIL_RUNS, ids=[run[0] for run in STENCIL_RUNS])
+def test_stencil_and_density(tmp_path, script, arguments, density, output):
+    """--stencil and --density of the COCOMO2 and OPEP8 drivers: given at their defaults they leave the run as it is
+    without them, the three-point stencil changes it, and the line of the lattice parameters names the stencil."""
+    def run(extra, name):
+        workdir = tmp_path/name
+        workdir.mkdir()
+        command = [sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference'] + arguments + extra
+        result = subprocess.run(command, cwd=workdir, capture_output=True, text=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+        lattice = [line for line in result.stdout.splitlines() if line.startswith('Lattice:')]
+        assert lattice, result.stdout
+        if output:
+            return (workdir/output).read_text(), lattice[0]
+        # the rows of StateDataReporter: step, potential energy, temperature (the speed left out)
+        rows = [line.split(',')[:3] for line in result.stdout.splitlines() if line[:1].isdigit() and ',' in line]
+        assert rows, result.stdout
+        return rows, lattice[0]
+
+    default, line = run([], 'default')
+    explicit, _ = run(['--stencil', 'NearestNode', '--density', density], 'explicit')
+    other, other_line = run(['--stencil', 'ThreePoint'], 'threepoint')
+    assert 'NearestNode stencil' in line and 'fluid density %g kg/m^3' % float(density) in line
+    assert 'ThreePoint stencil' in other_line
+    assert explicit == default
+    assert other != default
+
+
 def _pdb(atoms):
     """PDB lines for (residue name, residue number, atom name, element, x, y, z in Angstrom)."""
     return ''.join('ATOM  %5d %-4s %3s A%4d    %8.3f%8.3f%8.3f  1.00  0.00          %2s\n' % (

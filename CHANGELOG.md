@@ -3,6 +3,15 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
+## Unreleased
+
+### Examples
+- The COCOMO2 and OPEP8 scripts (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`,
+  `cocomo/poiseuille.py`, `opep/opep8.py`) take `--stencil`, the interpolation stencil of the coupling (default
+  `NearestNode`), and `--density`, the density of the fluid in kg/m³ (default 1000, 993 in `cocomo/kick.py`, as
+  before). At the start they print the lattice spacing, time step, relaxation time, density and stencil that the
+  plugin uses. With the defaults the runs are those of 0.6.7, file by file. Test in `python/tests/TestExamples.py`.
+
 ## 0.6.7 (2026-12-01)
 
 An example with another coarse-grained model of proteins, OPEP8, with folded domains and disordered regions

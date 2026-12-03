@@ -57,7 +57,9 @@ domain: a disordered protein), couples every particle to a lattice Boltzmann flu
 --steps steps with the VerletIntegrator; LBMForce is the thermostat.  It prints the energy of the chain bonds, of
 the elastic network and of the nonbonded terms before and after the minimization, then step, potential energy and
 temperature every --report steps.  Defaults: 310 K, friction 10/ps, kinematic viscosity 0.696 nm^2/ps (water at
-310 K), lattice spacing 0.5 nm, time step 10 fs, box 20 nm.
+310 K), density 1000 kg/m^3 (--density), lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling
+(--stencil, docs/user_guide/interpolation.md).  The lattice spacing, time step and relaxation time tau that the plugin
+uses are printed at the start.
 """
 
 import argparse
@@ -645,6 +647,9 @@ def parse_arguments():
                         help='kinematic viscosity (nm^2/ps, default 0.696, water at 310 K)')
     parser.add_argument('--drag', choices=('Explicit', 'Centered'), default='Explicit',
                         help='drag scheme of LBMForce (default Explicit)')
+    parser.add_argument('--stencil', choices=('NearestNode', 'Trilinear', 'ThreePoint', 'Keys'), default='NearestNode',
+                        help='interpolation stencil of the coupling (default NearestNode)')
+    parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
     parser.add_argument('--fluid-fluctuations', action='store_true', help='fluctuating fluid')
     parser.add_argument('--dt', type=float, default=0.01, help='time step (ps, default 0.01)')
     parser.add_argument('--steps', type=int, default=1000, help='steps after the minimization (default 1000)')
@@ -692,7 +697,7 @@ def main():
         raise ValueError('the box must be a whole number of lattice spacings')
     force = LBMForce()
     force.setGridSize(nodes, nodes, nodes)
-    force.setFluidDensity((1000*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
+    force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
         unit.dalton/unit.nanometer**3))
     force.setKinematicViscosity(args.viscosity)
     force.setFriction(args.friction)
@@ -700,6 +705,7 @@ def main():
     force.setRandomNumberSeed(args.seed)
     force.setFluidMomentumRemovalFrequency(1)
     force.setDragScheme(getattr(LBMForce, args.drag))
+    force.setInterpolationStencil(getattr(LBMForce, args.stencil))
     force.setFluidFluctuations(args.fluid_fluctuations)
     for i in range(system.getNumParticles()):
         force.addParticle(i)
@@ -723,6 +729,10 @@ def main():
         '' if len(cocomo2.chain_ranges(chains)) == 1 else 's', describe(domains), disordered))
     print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %d^3 nodes' % (
         len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box, nodes))
+    dx, dt, tau = force.getLatticeParametersInContext(simulation.context)
+    print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (
+        dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
+        args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
     print('Energy (kJ/mol) of the chain bonds, elastic network, nonbonded terms: %.1f %.1f %.1f'
           % tuple(energies(simulation.context)))
     simulation.minimizeEnergy(tolerance=100*unit.kilojoule_per_mole/unit.nanometer, maxIterations=500000)

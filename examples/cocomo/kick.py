@@ -16,7 +16,9 @@ As in ../particle/kick.py, but the kicked object is a protein of the COCOMO2 mod
 At zero temperature there is no random force on the beads, but the drag stays: beads and fluid exchange
 momentum without a thermostat.  With --no-lb the beads are integrated by LangevinMiddleIntegrator at the same
 temperature and friction, without fluid.  The viscosity is given in physical units (--viscosity, nm^2/ps); the
-plugin converts it to the relaxation time tau of the lattice, which the script prints.  The parameters of the
+plugin converts it to the relaxation time tau of the lattice, which the script prints with the lattice spacing, the
+time step and the interpolation stencil of the coupling (--stencil, default NearestNode,
+docs/user_guide/interpolation.md).  The parameters of the
 fluid are those of the single-bead kick: a box of 30 nm with 100^3 nodes of 0.3 nm (--box gives the side in nm,
 --nodes the number of nodes), nu = 1.5 nm^2/ps (tau = 1), density 993 kg/m^3, friction 10/ps, time step 10 fs,
 v0 = 9 nm/ps, 2000 steps.  The momentum of the fluid is never removed: the momentum that the protein gives to the
@@ -57,6 +59,7 @@ from openmmlbm import LBMForce
 import cocomo2
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
 
 PRESETS = {
     'peptide': dict(pdb='GRGDSPYS.pdb', surface=None, domain=None, enm_domain=None),
@@ -106,6 +109,8 @@ def parse_arguments():
     parser.add_argument('--no-lb', action='store_true', help='no fluid: LangevinMiddleIntegrator at the same T')
     parser.add_argument('--drag', choices=['Explicit', 'Centered'], default='Explicit',
                         help='drag scheme of LBMForce (default Explicit)')
+    parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
+                        help='interpolation stencil of the coupling (default NearestNode)')
     parser.add_argument('--platform', help='OpenMM platform (default: CUDA, then OpenCL, then Reference)')
     parser.add_argument('--precision', default='mixed', help='precision on CUDA, OpenCL and HIP (default mixed)')
     parser.add_argument('--output', help='output file (default kick_<preset>_lb_on.txt or _lb_off.txt)')
@@ -186,6 +191,7 @@ def main():
         force.setFluidFluctuations(fluctuations)
         force.setFluidMomentumRemovalFrequency(0)    # the momentum given to the fluid stays in the system
         force.setDragScheme(getattr(LBMForce, args.drag))
+        force.setInterpolationStencil(getattr(LBMForce, args.stencil))
         for i in range(system.getNumParticles()):
             force.addParticle(i)
         system.addForce(force)          # the last force of the System, as the centred drag requires
@@ -214,6 +220,9 @@ def main():
             else:
                 dx, dt, tau = force.getLatticeParametersInContext(context)
                 fluid = '%d^3 nodes, viscosity %g nm^2/ps (tau %.4f)' % (args.nodes, args.viscosity, tau)
+                print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
+                    dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density,
+                    args.stencil))
             print('%s; friction %g 1/ps, v0 %g nm/ps, dt %g ps, %d steps' % (
                 fluid, args.friction, args.velocity, args.dt, args.steps))
             print('Temperature %g K%s%s' % (

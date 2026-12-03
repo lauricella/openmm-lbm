@@ -149,7 +149,8 @@ DATA = os.path.join(HERE, 'data')
 sys.path.insert(0, os.path.join(HERE, '..', 'fluid'))
 from initial_state import equilibrium_deviation          # noqa: E402
 
-DENSITY = 1000.0                   # kg/m^3, water
+DENSITY = 1000.0                   # kg/m^3, water: the default of --density
+STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
 
 
 def parse_arguments():
@@ -167,6 +168,9 @@ def parse_arguments():
     parser.add_argument('--friction', type=float, default=30.0, help='friction in 1/ps (default 30)')
     parser.add_argument('--drag', choices=['Explicit', 'Centered'], default='Centered',
                         help='drag scheme of LBMForce (default Centered)')
+    parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
+                        help='interpolation stencil of the coupling (default NearestNode)')
+    parser.add_argument('--density', type=float, default=DENSITY, help='fluid density in kg/m^3 (default 1000)')
     parser.add_argument('--no-fluid-fluctuations', action='store_true',
                         help='a fluid without thermal fluctuations (the default fluctuates at --temperature)')
     parser.add_argument('--wall-potential', choices=['none', 'wca', 'hertz'], default='none',
@@ -455,7 +459,7 @@ def main():
     fluctuations = not args.no_fluid_fluctuations and args.temperature > 0
     force = LBMForce()
     force.setGridSize(*nodes)
-    force.setFluidDensity((DENSITY*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
+    force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
         unit.dalton/unit.nanometer**3))
     force.setKinematicViscosity(args.viscosity)
     force.setFriction(args.friction)
@@ -463,6 +467,7 @@ def main():
     force.setRandomNumberSeed(args.seed)
     force.setFluidFluctuations(fluctuations)
     force.setDragScheme(getattr(LBMForce, args.drag))
+    force.setInterpolationStencil(getattr(LBMForce, args.stencil))
     force.setFluidMomentumRemovalFrequency(0)         # required with open faces
     for face, sign in ((LBMForce.ZMin, -1.0), (LBMForce.ZMax, 1.0)):
         force.setFaceBoundary(face, LBMForce.DensityVelocity)
@@ -491,6 +496,8 @@ def main():
     print('Viscosity %g nm^2/ps (tau %.4f), %g K, friction %g 1/ps, %s drag%s' % (
         args.viscosity, tau, args.temperature, args.friction, args.drag.lower(),
         ', fluctuating fluid' if fluctuations else ''))
+    print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
+        dxl.value_in_unit(unit.nanometer), dtl.value_in_unit(unit.picosecond), tau, args.density, args.stencil))
     print('Faces at -/+ %g nm/ps along x (Mach %.4f): shear rate %.5f 1/ps, rotation of the flow %.5f rad/ps about y'
           % (v, v/(dx/(math.sqrt(3)*args.dt)), rate, rate/2))
     if args.wall_potential != 'none':

@@ -10,7 +10,9 @@ Every bead is coupled to the fluid with the Euler-Maruyama scheme of LBMForce, w
 thermostat, with the explicit drag (the default) or the centred one (--drag Centered, docs/theory.md,
 section 2).  With --fluid-fluctuations the fluid itself fluctuates at the same temperature (docs/theory.md,
 section 7).  With --no-lb there is no fluid: OpenMM's LangevinMiddleIntegrator, at the same friction and
-temperature, moves the beads without hydrodynamic interactions.
+temperature, moves the beads without hydrodynamic interactions.  --stencil sets the interpolation stencil of the
+coupling (docs/user_guide/interpolation.md; default NearestNode) and --density the density of the fluid (default
+1000 kg/m^3); the lattice spacing, time step and relaxation time tau that the plugin uses are printed at the start.
 
 Parameter sets (--preset):
   sod1       the folded protein SOD1 (110 beads, data/sod1.pdb), held folded by the elastic network of
@@ -56,7 +58,8 @@ one chain the script also writes the centre of mass of every chain (<prefix>_com
 
 The protocol: velocities at T, energy minimization, new velocities at
 T, production.  Files written, with the prefix given by --output (default <preset>_lb_on, <preset>_lb_on_centered with
---drag Centered, <preset>_lb_on_fluct with --fluid-fluctuations, or <preset>_lb_off):
+--drag Centered, <preset>_lb_on_fluct with --fluid-fluctuations, then _<stencil> in lower case with a stencil other
+than NearestNode, or <preset>_lb_off):
   <prefix>.dcd               trajectory (DCD), every --report steps, written by OpenMM's DCDReporter: positions
                              in Angstrom, as in every DCD file, each molecule wrapped into the box as a whole
   <prefix>.log               step, time, potential energy, speed (OpenMM's StateDataReporter)
@@ -96,6 +99,7 @@ from openmmlbm import LBMForce
 import cocomo2
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
 
 SOD1 = dict(pdb='sod1.pdb', surface='sod1.surface', domain=[1, 108], enm_domain=[2, 109], dt=0.01, viscosity=5.0175)
 PRESETS = {
@@ -115,6 +119,9 @@ def parse_arguments():
                         help='drag scheme of LBMForce (default Explicit)')
     parser.add_argument('--fluid-fluctuations', action='store_true',
                         help='fluctuating fluid at the temperature of the beads (default off)')
+    parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
+                        help='interpolation stencil of the coupling (default NearestNode)')
+    parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
     parser.add_argument('--box', type=float, help='side of the cubic box (nm)')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
     parser.add_argument('--friction', type=float, help='friction (1/ps)')
@@ -142,7 +149,8 @@ def parse_arguments():
     parser.add_argument('--platform', help='OpenMM platform (default: CUDA, then OpenCL, then Reference)')
     parser.add_argument('--precision', default='mixed', help='precision on CUDA, OpenCL and HIP (default mixed)')
     parser.add_argument('--output', help='prefix of the output files (default <preset>_lb_on, <preset>_lb_on_centered '
-                        'with --drag Centered, then _fluct with --fluid-fluctuations, or <preset>_lb_off)')
+                        'with --drag Centered, then _fluct with --fluid-fluctuations, then _<stencil> with a stencil '
+                        'other than NearestNode, or <preset>_lb_off)')
     parser.add_argument('--checkpoint', type=int,
                         help='steps between checkpoints in <prefix>.chk (default 100 reports, 0 = none)')
     parser.add_argument('--vtk', type=int, default=0,
@@ -177,9 +185,19 @@ def parse_arguments():
             args.output += '_centered'
         if not args.no_lb and args.fluid_fluctuations:
             args.output += '_fluct'
+        if not args.no_lb and args.stencil != 'NearestNode':
+            args.output += '_' + args.stencil.lower()
     if args.checkpoint is None:
         args.checkpoint = 100*args.report
     return args
+
+
+def lattice_summary(force, context, density, stencil):
+    """One line with the lattice parameters that the plugin uses: spacing, time step, relaxation time tau (which
+    must lie in [0.505, 2], docs/theory.md, section 6), the density of the fluid and the interpolation stencil."""
+    dx, dt, tau = force.getLatticeParametersInContext(context)
+    return 'Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
+        dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, density, stencil)
 
 
 def select_platform(name, precision):
@@ -291,7 +309,7 @@ def main():
             raise ValueError('the box must be a whole number of lattice spacings')
         force = LBMForce()
         force.setGridSize(nodes, nodes, nodes)
-        force.setFluidDensity((1000*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
+        force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
             unit.dalton/unit.nanometer**3))
         force.setKinematicViscosity(args.viscosity)
         force.setFriction(args.friction)
@@ -299,6 +317,7 @@ def main():
         force.setRandomNumberSeed(args.seed)
         force.setFluidMomentumRemovalFrequency(1)
         force.setDragScheme(getattr(LBMForce, args.drag))
+        force.setInterpolationStencil(getattr(LBMForce, args.stencil))
         force.setFluidFluctuations(args.fluid_fluctuations)
         for i in range(system.getNumParticles()):
             force.addParticle(i)
@@ -325,6 +344,8 @@ def main():
         args.friction, args.viscosity, args.temperature, args.dt, args.steps, args.steps*args.dt/1000,
         '' if args.no_lb else ', %s drag%s' % (args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations
                                                else '')))
+    if not args.no_lb:
+        print(lattice_summary(force, simulation.context, args.density, args.stencil))
 
     checkpointFile = args.output + '.chk'
     if args.restart:

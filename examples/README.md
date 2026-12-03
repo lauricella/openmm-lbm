@@ -47,6 +47,14 @@ The output files are written in the current directory. Options common to the sim
 - `--viscosity NU`: kinematic viscosity in nm²/ps, in physical units. The plugin converts it to the relaxation time
   $`\tau = 3\nu\Delta t/\Delta x^2 + \tfrac12`$ of the lattice with the lattice spacing and the time step, and the
   script prints $`\tau`$ ([relaxation time](../docs/user_guide/lattice.md#relaxation-time)).
+- `--stencil NearestNode|Trilinear|ThreePoint|Keys`: interpolation stencil of the coupling (default `NearestNode`;
+  see [interpolation stencils](../docs/user_guide/interpolation.md)), in the COCOMO2 and OPEP8 scripts
+  (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/opep8.py`). With a
+  stencil other than `NearestNode` the default prefix of `cocomo/diffusion.py` ends with its name in lower case, for
+  example `sod1_lb_on_centered_threepoint`.
+- `--density RHO`: density of the fluid in kg/m³, in the same scripts (default 1000, 993 in `cocomo/kick.py`). At
+  the start these scripts print the lattice spacing, the time step, $`\tau`$, the density and the stencil that the
+  plugin uses, in a line that starts with `Lattice:`.
 - `--temperature T`: temperature in K. Every simulation script has it, also those that run without noise by
   default. At $`T = 0`$ there is nothing stochastic, no random force on the particles and no thermal fluctuations of
   the fluid, but the drag stays: particles and fluid exchange momentum without a thermostat (the same as the coupling

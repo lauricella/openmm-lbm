@@ -122,7 +122,7 @@ import openmmlbm
 from openmmlbm import LBMForce
 
 import cocomo2
-from shear import (MotionReporter, ProfileReporter, add_structure_arguments, build_structure,
+from shear import (STENCILS, MotionReporter, ProfileReporter, add_structure_arguments, build_structure,
                    check_structure_arguments, check_wall_arguments, motion_files, select_platform, truncate,
                    truncate_pvd, wall_potential)
 
@@ -131,7 +131,7 @@ DATA = os.path.join(HERE, 'data')
 sys.path.insert(0, os.path.join(HERE, '..', 'fluid'))
 from initial_state import equilibrium_deviation          # noqa: E402
 
-DENSITY = 1000.0                   # kg/m^3, water
+DENSITY = 1000.0                   # kg/m^3, water: the default of --density
 
 
 def parse_arguments():
@@ -152,6 +152,9 @@ def parse_arguments():
     parser.add_argument('--friction', type=float, default=30.0, help='friction in 1/ps (default 30)')
     parser.add_argument('--drag', choices=['Explicit', 'Centered'], default='Centered',
                         help='drag scheme of LBMForce (default Centered)')
+    parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
+                        help='interpolation stencil of the coupling (default NearestNode)')
+    parser.add_argument('--density', type=float, default=DENSITY, help='fluid density in kg/m^3 (default 1000)')
     parser.add_argument('--no-fluid-fluctuations', action='store_true',
                         help='a fluid without thermal fluctuations (the default fluctuates at --temperature)')
     parser.add_argument('--wall-potential', choices=['none', 'wca', 'hertz'], default='none',
@@ -257,7 +260,7 @@ def main():
     fluctuations = not args.no_fluid_fluctuations and args.temperature > 0
     force = LBMForce()
     force.setGridSize(*nodes)
-    force.setFluidDensity((DENSITY*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
+    force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
         unit.dalton/unit.nanometer**3))
     force.setKinematicViscosity(args.viscosity)
     force.setFriction(args.friction)
@@ -265,6 +268,7 @@ def main():
     force.setRandomNumberSeed(args.seed)
     force.setFluidFluctuations(fluctuations)
     force.setDragScheme(getattr(LBMForce, args.drag))
+    force.setInterpolationStencil(getattr(LBMForce, args.stencil))
     force.setBodyAcceleration(mm.Vec3(g, 0, 0))
     force.setFluidMomentumRemovalFrequency(0)         # keep the momentum given by the body force
     force.setSolidNodes(list(range(nodes[0]*nodes[1])))    # the plane k = 0 (node i + n_x (j + n_y k))
@@ -297,6 +301,8 @@ def main():
     print('Viscosity %g nm^2/ps (tau %.4f), %g K, friction %g 1/ps, %s drag%s' % (
         args.viscosity, tau, args.temperature, args.friction, args.drag.lower(),
         ', fluctuating fluid' if fluctuations else ''))
+    print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
+        dxl.value_in_unit(unit.nanometer), dtl.value_in_unit(unit.picosecond), tau, args.density, args.stencil))
     mach = args.velocity/(dx/(math.sqrt(3)*args.dt))
     print('Channel %g nm wide, walls at z = %g and %g nm; acceleration %.4e nm/ps^2; centre line at z = %g nm, '
           '%g nm/ps (Mach %.4f); shear rate at the walls %.5f 1/ps' % (width, walls[0], walls[1], g, centre,
