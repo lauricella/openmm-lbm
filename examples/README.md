@@ -505,10 +505,28 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
 - **Masses.** The masses of the parameter set are 55.04 Da for GLY, ALA and PRO, 75.07-75.22 Da for the other
   residues and 102.14 Da for CYS. They are not the masses of the amino acids.
 - **Run.** `main.py` minimizes the energy, sets the velocities at the temperature and runs `--steps` steps with
-  the `VerletIntegrator`; LBMForce is the thermostat. It prints the energy of the bonds, of the elastic network and
-  of the nonbonded terms before and after the minimization, then step, potential energy and temperature every
-  `--report` steps; `--dcd` writes the trajectory. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps (water
-  at 310 K), lattice spacing 0.5 nm, time step 10 fs, box 20 nm.
+  the `VerletIntegrator`; LBMForce is the thermostat. With `--no-lb` there is no fluid and the
+  `LangevinMiddleIntegrator` runs at the same friction and temperature. It prints the energy of the bonds, of the
+  elastic network and of the nonbonded terms before and after the minimization, then step, potential energy and
+  temperature every `--report` steps. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps (water at 310 K),
+  lattice spacing 0.5 nm, time step 10 fs, box 20 nm, 1000 steps.
+- **Parameter sets.** `--preset ubiquitin` runs ubiquitin, from the all-atom structure of the PDB entry 1UBQ
+  (`opep/data/1ubq.pdb`), with the folded domain 1-72 and the flexible C-terminal tail 73-76, in a box of 20 nm for
+  100 ns; `--preset smoke` runs it in a box of 10 nm for 2000 steps. Of the four residues of the tail, LEU 73 and
+  ARG 74 take a disordered type and the two GLY keep theirs: the run has folded and disordered residues, and the
+  pairs between them with the parameters of the disordered regions. Options on the command line take the place of
+  those of the preset, and a structure given with `--pdb` or `--all-atom` replaces that of the preset with its
+  domain.
+- **Files**, as in `cocomo/diffusion.py`, with the prefix given by `--output` (default `<preset>_lb_on`, or
+  `opep8_lb_on` without a preset, then `_centered`, `_fluct` and the stencil as in `cocomo/diffusion.py`;
+  `_lb_off` with `--no-lb`): the trajectory `<prefix>.dcd` (or the file given by `--dcd`), `<prefix>.log`,
+  `<prefix>_temperature.txt`, `<prefix>_com.txt` and, with several chains, `<prefix>_com_<k>.txt`, the input of
+  `cocomo/msd.py`; `<prefix>_fluid_temperature.txt` with a fluctuating fluid; the final state in
+  `<prefix>_final.xml` and `<prefix>_fluid.npz`; the checkpoint `<prefix>.chk` every `--checkpoint` steps (default
+  100 reports); with `--vtk N` the fluid and the particles for ParaView.
+- **Restart.** The same command with `--restart` continues from the last checkpoint up to `--steps`, as an
+  uninterrupted run would: the text files are cut at the step of the checkpoint and continued, and the trajectory
+  continues in `<prefix>_<step>.dcd`.
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
 - **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,
@@ -533,4 +551,5 @@ python $EX/opep/main.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 -
 | `cocomo/data/GRGDSPYS.pdb` | the peptide GRGDSPYS, one bead per residue | IBPC group |
 | `cocomo/data/ubiquitin.pdb`, `cocomo/data/ubiquitin.surface` | ubiquitin, one bead per residue at the C-alpha positions, and the solvent accessible surface of each residue in nm² | same |
 | `cocomo/data/rlp.pdb` | an intrinsically disordered protein of 166 residues, one bead per residue | IBPC group |
+| `opep/data/1ubq.pdb` | ubiquitin, all-atom structure at 1.8 Å resolution | PDB entry 1UBQ (S. Vijay-Kumar, C. E. Bugg, W. J. Cook, J. Mol. Biol. 194, 531 (1987)), from the RCSB Protein Data Bank, CC0 |
 

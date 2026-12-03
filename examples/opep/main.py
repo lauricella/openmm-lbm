@@ -6,25 +6,68 @@
 
 """Run the OPEP8 coarse-grained model of proteins (opep8.py) in a lattice Boltzmann fluid.
 
-It builds the model of a protein from an all-atom PDB file (--all-atom) or from a PDB file with one
-particle per residue (--pdb, as --write-beads writes it), with the folded domains given by --domain or --domains (no
-domain: a disordered protein), couples every particle to a lattice Boltzmann fluid, minimizes the energy and runs
---steps steps with the VerletIntegrator; LBMForce is the thermostat.  It prints the energy of the chain bonds, of
-the elastic network and of the nonbonded terms before and after the minimization, then step, potential energy and
-temperature every --report steps.  Defaults: 310 K, friction 10/ps, kinematic viscosity 0.696 nm^2/ps (water at
-310 K), density 1000 kg/m^3 (--density), lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling
-(--stencil, docs/user_guide/interpolation.md).  The lattice spacing, time step and relaxation time tau that the plugin
-uses are printed at the start.
+It builds the model of a protein from an all-atom PDB file (--all-atom) or from a PDB file with one particle per
+residue (--pdb, as --write-beads writes it), with the folded domains given by --domain or --domains (no domain: a
+disordered protein), couples every particle to a lattice Boltzmann fluid, minimizes the energy and runs --steps
+steps with the VerletIntegrator; LBMForce is the thermostat.  With --no-lb there is no fluid: OpenMM's
+LangevinMiddleIntegrator, at the same friction and temperature, moves the particles without hydrodynamic
+interactions.  It prints the energy of the chain bonds, of the elastic network and of the nonbonded terms before and
+after the minimization, then step, potential energy and temperature every --report steps.  Defaults: 310 K, friction
+10/ps, kinematic viscosity 0.696 nm^2/ps (water at 310 K), density 1000 kg/m^3 (--density), lattice spacing 0.5 nm,
+time step 10 fs, box 20 nm, nearest-node coupling (--stencil, docs/user_guide/interpolation.md), 1000 steps, a report
+every 100.  The lattice spacing, time step and relaxation time tau that the plugin uses are printed at the start.
+
+Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
+  ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
+             (the C-terminal tail 73-76 is flexible); box 20 nm, friction 10/ps, time step 10 fs,
+             nu = 0.696 nm^2/ps, 100 ns, a report every 10000 steps
+  smoke      the same protein in a box of 10 nm for 2000 steps, a report every 100: a quick check
+Options given on the command line take the place of those of the preset; with --pdb or --all-atom the preset gives
+only the parameters of the run, not its structure or domain.
+
+Files written, with the prefix given by --output (default <preset>_lb_on, or opep8_lb_on without a preset; then
+_centered with --drag Centered, _fluct with --fluid-fluctuations, _<stencil> in lower case with a stencil other than
+NearestNode; <preset>_lb_off with --no-lb):
+  <prefix>.dcd               trajectory every --report steps (or the file given by --dcd)
+  <prefix>.log               step, time, potential energy, speed (OpenMM's StateDataReporter)
+  <prefix>_temperature.txt   step, time (ps) and temperature of the particles, from openmmlbm.LBMTemperatureReporter,
+                             which gives the right temperature for the drag scheme; with --no-lb from OpenMM's
+                             StateDataReporter
+  <prefix>_fluid_temperature.txt
+                             with --fluid-fluctuations, the temperature of the fluid every 10 reports
+  <prefix>_com.txt           time (ps) and centre of mass x y z (nm), not wrapped into the box (the input of
+                             ../cocomo/msd.py); with several chains also <prefix>_com_<k>.txt for chain k = 1, 2, ...
+  <prefix>_final.xml, <prefix>_fluid.npz   final state of the particles and of the fluid
+  <prefix>.chk               checkpoint of the whole run, fluid included, every --checkpoint steps
+  <prefix>_density_<step>.vti, <prefix>_velocity_<step>.vti, <prefix>_particles_<step>.vtp, <prefix>.pvd
+                             with --vtk N, every N steps, the fluid and the particles for ParaView
+
+A long run can be split into several jobs: run the same command with --restart.  The run continues from the last
+checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files are cut at
+the step of the checkpoint and continued, and the trajectory continues in a new file, <prefix>_<step>.dcd.
 """
 
 import argparse
+import os
 import sys
 
+import numpy as np
 import openmm as mm
 import openmm.app as app
 import openmm.unit as unit
 
 import opep8
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
+
+# The parameters of a run without preset, and the parameter sets.
+DEFAULTS = dict(box=20.0, friction=10.0, viscosity=0.696, dt=0.01, steps=1000, report=100)
+UBIQUITIN = dict(all_atom='1ubq.pdb', domain=[1, 72])
+PRESETS = {
+    'ubiquitin': dict(UBIQUITIN, box=20.0, friction=10.0, viscosity=0.696, dt=0.01, steps=10000000, report=10000),
+    'smoke': dict(UBIQUITIN, box=10.0, friction=10.0, viscosity=0.696, dt=0.01, steps=2000, report=100),
+}
 
 
 def describe(domains):
@@ -33,7 +76,8 @@ def describe(domains):
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    source = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument('--preset', choices=sorted(PRESETS), help='parameter set (default none)')
+    source = parser.add_mutually_exclusive_group()
     source.add_argument('--all-atom', metavar='PDB', help='all-atom PDB file, converted to one particle per residue')
     source.add_argument('--pdb', help='PDB file with one particle per residue (as written by --write-beads)')
     domains = parser.add_mutually_exclusive_group()
@@ -42,27 +86,66 @@ def parse_arguments():
     domains.add_argument('--domains', metavar='FILE',
                          help='folded domains of every chain, one line per chain (opep8.read_domains())')
     parser.add_argument('--write-beads', metavar='PDB', help='write the particles, centred in the box, to this file')
-    parser.add_argument('--box', type=float, default=20.0, help='side of the cubic box (nm, default 20)')
+    parser.add_argument('--no-lb', action='store_true', help='no fluid: LangevinMiddleIntegrator')
+    parser.add_argument('--box', type=float, help='side of the cubic box (nm, default 20)')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
     parser.add_argument('--temperature', type=float, default=310.0, help='temperature (K, default 310)')
-    parser.add_argument('--friction', type=float, default=10.0, help='friction per unit mass (1/ps, default 10)')
-    parser.add_argument('--viscosity', type=float, default=0.696,
-                        help='kinematic viscosity (nm^2/ps, default 0.696, water at 310 K)')
+    parser.add_argument('--friction', type=float, help='friction per unit mass (1/ps, default 10)')
+    parser.add_argument('--viscosity', type=float, help='kinematic viscosity (nm^2/ps, default 0.696, water at 310 K)')
     parser.add_argument('--drag', choices=('Explicit', 'Centered'), default='Explicit',
                         help='drag scheme of LBMForce (default Explicit)')
-    parser.add_argument('--stencil', choices=('NearestNode', 'Trilinear', 'ThreePoint', 'Keys'), default='NearestNode',
+    parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
                         help='interpolation stencil of the coupling (default NearestNode)')
     parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
     parser.add_argument('--fluid-fluctuations', action='store_true', help='fluctuating fluid')
-    parser.add_argument('--dt', type=float, default=0.01, help='time step (ps, default 0.01)')
-    parser.add_argument('--steps', type=int, default=1000, help='steps after the minimization (default 1000)')
-    parser.add_argument('--report', type=int, default=100, help='steps between reports (default 100)')
-    parser.add_argument('--dcd', help='write the trajectory to this DCD file')
+    parser.add_argument('--dt', type=float, help='time step (ps, default 0.01)')
+    parser.add_argument('--steps', type=int, help='steps after the minimization (default 1000)')
+    parser.add_argument('--report', type=int, help='steps between reports (default 100)')
+    parser.add_argument('--dcd', help='trajectory file (default <prefix>.dcd)')
     parser.add_argument('--seed', type=int, default=1, help='random seed (default 1)')
     parser.add_argument('--platform', help='OpenMM platform (default CUDA, then OpenCL, then Reference)')
     parser.add_argument('--precision', choices=('single', 'mixed', 'double'), default='mixed',
                         help='precision on CUDA, OpenCL and HIP (default mixed)')
-    return parser.parse_args()
+    parser.add_argument('--output', help='prefix of the output files (see above)')
+    parser.add_argument('--checkpoint', type=int,
+                        help='steps between checkpoints in <prefix>.chk (default 100 reports, 0 = none)')
+    parser.add_argument('--vtk', type=int, default=0,
+                        help='steps between VTK files of the fluid and of the particles (default 0 = none)')
+    parser.add_argument('--restart', action='store_true',
+                        help='continue from <prefix>.chk, appending to the output files, up to --steps')
+    args = parser.parse_args()
+    if args.vtk > 0 and args.no_lb:
+        parser.error('--vtk writes the fluid of LBMForce, so it cannot be used with --no-lb')
+    if args.no_lb and args.fluid_fluctuations:
+        parser.error('--fluid-fluctuations needs the fluid, so it cannot be used with --no-lb')
+    structure = args.pdb is not None or args.all_atom is not None
+    preset = PRESETS[args.preset] if args.preset else {}
+    if not structure and not preset:
+        parser.error('give a structure (--all-atom or --pdb) or a parameter set (--preset)')
+    for key, value in preset.items():
+        if key in ('all_atom', 'domain'):
+            if not structure and key == 'all_atom':
+                args.all_atom = os.path.join(DATA, value)
+            if not structure and key == 'domain' and args.domain is None and args.domains is None:
+                args.domain = value
+        elif getattr(args, key) is None:
+            setattr(args, key, value)
+    for key, value in DEFAULTS.items():
+        if getattr(args, key) is None:
+            setattr(args, key, value)
+    if args.output is None:
+        args.output = '%s_lb_%s' % (args.preset or 'opep8', 'off' if args.no_lb else 'on')
+        if not args.no_lb and args.drag == 'Centered':
+            args.output += '_centered'
+        if not args.no_lb and args.fluid_fluctuations:
+            args.output += '_fluct'
+        if not args.no_lb and args.stencil != 'NearestNode':
+            args.output += '_' + args.stencil.lower()
+    if args.checkpoint is None:
+        args.checkpoint = 100*args.report
+    if args.checkpoint % args.report != 0:
+        parser.error('--checkpoint must be a multiple of --report, so that a restart continues the reports exactly')
+    return args
 
 
 def select_platform(name, precision):
@@ -78,7 +161,70 @@ def select_platform(name, precision):
         return platform, {'Precision': precision} if candidate in ('CUDA', 'OpenCL', 'HIP') else {}
 
 
+class CentreOfMassReporter:
+    """Time and centre of mass of the particles start ... end - 1 (default all), from positions that are not
+    wrapped into the box (the same as in ../cocomo/diffusion.py)."""
+
+    def __init__(self, file, reportInterval, masses, append=False, start=0, end=None):
+        self._out = open(file, 'a' if append else 'w')
+        self._reportInterval = reportInterval
+        self._slice = slice(start, end)
+        masses = np.asarray(masses)[self._slice]
+        self._weights = masses/np.sum(masses)
+        if not append:
+            print('# time (ps), centre of mass x y z (nm)', file=self._out)
+
+    def describeNextReport(self, simulation):
+        steps = self._reportInterval - simulation.currentStep%self._reportInterval
+        return {'steps': steps, 'periodic': False, 'include': ['positions']}
+
+    def report(self, simulation, state):
+        x = state.getPositions(asNumpy=True).value_in_unit(unit.nanometer)[self._slice]
+        com = self._weights @ x
+        print('%.3f %.6f %.6f %.6f' % (state.getTime().value_in_unit(unit.picosecond), *com), file=self._out,
+              flush=True)
+
+
+class FluidTemperatureReporter:
+    """Temperature of a fluctuating fluid, from the velocities of its nodes (the same as in ../cocomo/diffusion.py):
+    T = <m (u - <u>)^2>/kB over the fluid nodes and the three components, m = rho dx^3 the mass of a cell."""
+
+    def __init__(self, file, reportInterval, force, spacing, append=False):
+        self._out = open(file, 'a' if append else 'w')
+        self._reportInterval = reportInterval
+        self._force = force
+        self._cellVolume = spacing**3
+        if not append:
+            print('# step, temperature of the fluid (K)', file=self._out)
+
+    def describeNextReport(self, simulation):
+        steps = self._reportInterval - simulation.currentStep%self._reportInterval
+        return {'steps': steps, 'periodic': None, 'include': []}
+
+    def report(self, simulation, state):
+        density, velocity = self._force.getFluidFields(simulation.context)
+        rho = np.array(density.value_in_unit(unit.dalton/unit.nanometer**3))
+        u = np.array(velocity.value_in_unit(unit.nanometer/unit.picosecond))
+        fluid = rho > 0
+        du = u[fluid] - u[fluid].mean(axis=0)
+        kB = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole/unit.kelvin)
+        temperature = (rho[fluid, None]*self._cellVolume*du**2).mean()/kB
+        print('%d %.2f' % (simulation.currentStep, temperature), file=self._out, flush=True)
+
+
+def truncate(file, lastValue, column=0):
+    """Remove from a text file of reports the lines whose first column is beyond lastValue."""
+    if not os.path.exists(file):
+        return
+    with open(file) as lines:
+        kept = [line for line in lines if line.startswith('#') or not line.strip() or
+                float(line.split()[column]) <= lastValue + 1e-6]
+    with open(file, 'w') as out:
+        out.writelines(kept)
+
+
 def main():
+    import openmmlbm
     from openmmlbm import LBMForce
     args = parse_arguments()
     if args.all_atom:
@@ -94,26 +240,34 @@ def main():
     bonds = opep8.chain_bonds(chains, domains)
     pairs = opep8.elastic_network(positions, domains)
     system = opep8.create_system(types, args.box, bonds, pairs)
+    masses = [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
+    ranges = opep8.chain_ranges(chains)
 
     nodes = round(args.box/args.spacing)
-    if abs(nodes*args.spacing - args.box) > 1e-9*args.box:
-        raise ValueError('the box must be a whole number of lattice spacings')
-    force = LBMForce()
-    force.setGridSize(nodes, nodes, nodes)
-    force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
-        unit.dalton/unit.nanometer**3))
-    force.setKinematicViscosity(args.viscosity)
-    force.setFriction(args.friction)
-    force.setTemperature(args.temperature)
-    force.setRandomNumberSeed(args.seed)
-    force.setFluidMomentumRemovalFrequency(1)
-    force.setDragScheme(getattr(LBMForce, args.drag))
-    force.setInterpolationStencil(getattr(LBMForce, args.stencil))
-    force.setFluidFluctuations(args.fluid_fluctuations)
-    for i in range(system.getNumParticles()):
-        force.addParticle(i)
-    force.setForceGroup(3)
-    system.addForce(force)              # the last force of the System, as the centred drag requires
+    force = None
+    if args.no_lb:
+        integrator = mm.LangevinMiddleIntegrator(args.temperature, args.friction, args.dt)
+        integrator.setRandomNumberSeed(args.seed)
+    else:
+        if abs(nodes*args.spacing - args.box) > 1e-9*args.box:
+            raise ValueError('the box must be a whole number of lattice spacings')
+        force = LBMForce()
+        force.setGridSize(nodes, nodes, nodes)
+        force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
+            unit.dalton/unit.nanometer**3))
+        force.setKinematicViscosity(args.viscosity)
+        force.setFriction(args.friction)
+        force.setTemperature(args.temperature)
+        force.setRandomNumberSeed(args.seed)
+        force.setFluidMomentumRemovalFrequency(1)
+        force.setDragScheme(getattr(LBMForce, args.drag))
+        force.setInterpolationStencil(getattr(LBMForce, args.stencil))
+        force.setFluidFluctuations(args.fluid_fluctuations)
+        for i in range(system.getNumParticles()):
+            force.addParticle(i)
+        force.setForceGroup(3)
+        system.addForce(force)          # the last force of the System, as the centred drag requires
+        integrator = mm.VerletIntegrator(args.dt)
 
     topology = app.Topology()
     topology.setPeriodicBoxVectors([mm.Vec3(args.box, 0, 0), mm.Vec3(0, args.box, 0), mm.Vec3(0, 0, args.box)])
@@ -123,30 +277,91 @@ def main():
             chain = topology.addChain(chains[i])
         topology.addAtom('CA', app.element.carbon, topology.addResidue(names[i], chain))
     platform, properties = select_platform(args.platform, args.precision)
-    simulation = app.Simulation(topology, system, mm.VerletIntegrator(args.dt), platform, properties)
+    simulation = app.Simulation(topology, system, integrator, platform, properties)
     simulation.context.setPositions(positions)
 
+    folded = {i for first, last in domains for i in range(first - 1, last)}
     disordered = sum(kind.startswith('D') for kind in types)
-    print('%s: %d particles in %d chain%s; folded domains %s; %d residues with a disordered type' % (
-        args.all_atom or args.pdb, len(types), len(opep8.chain_ranges(chains)),
-        '' if len(opep8.chain_ranges(chains)) == 1 else 's', describe(domains), disordered))
-    print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %d^3 nodes' % (
-        len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box, nodes))
-    dx, dt, tau = force.getLatticeParametersInContext(simulation.context)
-    print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (
-        dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
-        args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
-    print('Energy (kJ/mol) of the chain bonds, elastic network, nonbonded terms: %.1f %.1f %.1f'
-          % tuple(opep8.energies(simulation.context)))
-    simulation.minimizeEnergy(tolerance=100*unit.kilojoule_per_mole/unit.nanometer, maxIterations=500000)
-    print('After the minimization:                                               %.1f %.1f %.1f'
-          % tuple(opep8.energies(simulation.context)))
-    simulation.context.setVelocitiesToTemperature(args.temperature, args.seed)
+    print('%s: %d particles in %d chain%s; folded domains %s; %d residues outside them, %d with a disordered type' % (
+        args.all_atom or args.pdb, len(types), len(ranges), '' if len(ranges) == 1 else 's', describe(domains),
+        len(types) - len(folded), disordered))
+    print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %s' % (
+        len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box,
+        'no fluid (Langevin)' if args.no_lb else '%d^3 nodes' % nodes))
+    if not args.no_lb:
+        dx, dt, tau = force.getLatticeParametersInContext(simulation.context)
+        print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (
+            dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
+            args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
+
+    checkpointFile = args.output + '.chk'
+    if args.restart:
+        # Positions, velocities, time, step count and random numbers come from the checkpoint; for a System
+        # without LBMForce an OpenMM checkpoint is enough.
+        if args.no_lb:
+            simulation.loadCheckpoint(checkpointFile)
+        else:
+            openmmlbm.loadCheckpoint(checkpointFile, simulation.context, force)
+        print('Restarted from %s at step %d' % (checkpointFile, simulation.currentStep))
+    else:
+        print('Energy (kJ/mol) of the chain bonds, elastic network, nonbonded terms: %.1f %.1f %.1f'
+              % tuple(opep8.energies(simulation.context)))
+        simulation.minimizeEnergy(tolerance=100*unit.kilojoule_per_mole/unit.nanometer, maxIterations=500000)
+        print('After the minimization:                                               %.1f %.1f %.1f'
+              % tuple(opep8.energies(simulation.context)))
+        simulation.context.setVelocitiesToTemperature(args.temperature, args.seed)
+
+    append = args.restart
+    dcdFile = args.dcd or args.output + '.dcd'
+    if args.restart:
+        step = simulation.currentStep
+        time = simulation.context.getTime().value_in_unit(unit.picosecond)
+        truncate(args.output + '.log', step)
+        truncate(args.output + '_temperature.txt', step)
+        truncate(args.output + '_fluid_temperature.txt', step)
+        truncate(args.output + '_com.txt', time)
+        for k in range(len(ranges) if len(ranges) > 1 else 0):
+            truncate('%s_com_%d.txt' % (args.output, k + 1), time)
+        root, extension = os.path.splitext(dcdFile)
+        dcdFile = '%s_%d%s' % (root, step, extension or '.dcd')
     simulation.reporters.append(app.StateDataReporter(sys.stdout, args.report, step=True, potentialEnergy=True,
                                                       temperature=True, speed=True))
-    if args.dcd:
-        simulation.reporters.append(app.DCDReporter(args.dcd, args.report))
-    simulation.step(args.steps)
+    simulation.reporters.append(app.DCDReporter(dcdFile, args.report))
+    simulation.reporters.append(app.StateDataReporter(args.output + '.log', args.report, step=True, time=True,
+                                                      potentialEnergy=True, speed=True, separator='\t',
+                                                      append=append))
+    if args.no_lb:
+        simulation.reporters.append(app.StateDataReporter(args.output + '_temperature.txt', args.report, step=True,
+                                                          time=True, temperature=True, separator=' ', append=append))
+    else:
+        temperatureFile = open(args.output + '_temperature.txt', 'a' if append else 'w')
+        simulation.reporters.append(openmmlbm.LBMTemperatureReporter(temperatureFile, args.report, force))
+    simulation.reporters.append(CentreOfMassReporter(args.output + '_com.txt', args.report, masses, append))
+    if len(ranges) > 1:
+        for k, (start, end) in enumerate(ranges):
+            simulation.reporters.append(CentreOfMassReporter('%s_com_%d.txt' % (args.output, k + 1), args.report,
+                                                             masses, append, start, end))
+    if not args.no_lb and args.fluid_fluctuations:
+        simulation.reporters.append(FluidTemperatureReporter(args.output + '_fluid_temperature.txt', 10*args.report,
+                                                             force, args.spacing, append))
+    if args.checkpoint > 0:
+        if args.no_lb:
+            simulation.reporters.append(app.CheckpointReporter(checkpointFile, args.checkpoint))
+        else:
+            simulation.reporters.append(openmmlbm.LBMCheckpointReporter(checkpointFile, args.checkpoint, force))
+    if args.vtk > 0:
+        simulation.reporters.append(openmmlbm.LBMVTKReporter(args.output, args.vtk, force, append=args.restart))
+    simulation.step(max(0, args.steps - simulation.currentStep))
+
+    simulation.saveState(args.output + '_final.xml')
+    if not args.no_lb:
+        np.savez(args.output + '_fluid.npz', state=np.array(force.getFluidState(simulation.context)),
+                 time=simulation.context.getTime().value_in_unit(unit.picosecond))
+    temperature = np.loadtxt(args.output + '_temperature.txt', ndmin=2)
+    if len(temperature) > 0:
+        print('Mean temperature of the particles over %d reports: %.1f K' % (len(temperature),
+                                                                              temperature[:, 2].mean()))
+    print('Files written with prefix', args.output)
 
 
 if __name__ == '__main__':

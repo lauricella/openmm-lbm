@@ -16,6 +16,14 @@ versions the API may still change.
   that they give the same results. The run is in the new driver `examples/opep/main.py`, with the options and
   defaults of `opep8.py`: the same command gives the same run, file by file. Run as a script, `opep8.py` points to
   `main.py`.
+- `examples/opep/main.py` works as `cocomo/diffusion.py`: parameter sets (`--preset ubiquitin` and `smoke`, from the
+  all-atom structure of ubiquitin, `opep/data/1ubq.pdb`, PDB entry 1UBQ), output files with a prefix (trajectory,
+  log, temperature, centre of mass of the protein and of every chain, final state), checkpoints and `--restart`,
+  `--vtk`, and `--no-lb` for Langevin dynamics without fluid. Without `--preset` the defaults are those of before and
+  the same command gives the same trajectory. The line on the structure gives the residues outside the folded
+  domains and, among them, those with a disordered type (GLY, ALA and PRO keep theirs): for ubiquitin, the four of
+  the flexible tail 73-76, two with a disordered type. Tests of the presets and of the restart, with and without the
+  fluid.
 
 ## 0.6.7 (2026-12-01)
 

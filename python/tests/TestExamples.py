@@ -65,6 +65,10 @@ CASES = [
                        '9', '--steps', '5', '--report', '5']),
     ('opep/main.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
                        '--report', '5', '--drag', 'Centered', '--fluid-fluctuations', '--write-beads', 'beads.pdb']),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10']),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--no-lb']),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--drag', 'Centered',
+                      '--fluid-fluctuations', '--stencil', 'ThreePoint', '--vtk', '10']),
 ]
 
 
@@ -302,6 +306,67 @@ def test_diffusion_restart(tmp_path, fluctuations):
     for suffix in suffixes:
         assert (tmp_path/('whole' + suffix)).read_text() == (tmp_path/('split' + suffix)).read_text()
     assert (tmp_path/'split_20.dcd').exists()
+
+
+@pytest.mark.parametrize('variant', ['lb', 'fluctuations', 'no-lb'])
+def test_opep_main_restart(tmp_path, variant):
+    """opep/main.py: a run split in two with --checkpoint and --restart gives the same output as an uninterrupted run,
+    with the fluid, with a fluctuating fluid and with Langevin dynamics; the default files and prefix."""
+    script = os.path.join(EXAMPLES, 'opep', 'main.py')
+    common = [sys.executable, script, '--platform', 'Reference', '--preset', 'smoke', '--checkpoint', '20']
+    suffixes = ['_com.txt', '_temperature.txt']
+    if variant == 'fluctuations':                        # the fluid temperature every 10 reports: at 20, 40, 60
+        common += ['--report', '2', '--drag', 'Centered', '--fluid-fluctuations']
+        suffixes.append('_fluid_temperature.txt')
+    elif variant == 'no-lb':
+        common += ['--report', '10', '--no-lb']
+    else:
+        common += ['--report', '10']
+    def run(arguments):
+        result = subprocess.run(common + arguments, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
+    run(['--steps', '60', '--output', 'whole'])
+    run(['--steps', '30', '--output', 'split'])          # stops 10 steps after the checkpoint at step 20
+    assert 'Restarted from split.chk at step 20' in run(['--steps', '60', '--output', 'split', '--restart'])
+    for suffix in suffixes:
+        assert (tmp_path/('whole' + suffix)).read_text() == (tmp_path/('split' + suffix)).read_text()
+    assert (tmp_path/'split_20.dcd').exists()
+    default = run(['--steps', '20'])                     # the checkpoint at step 20 too
+    prefix = {'lb': 'smoke_lb_on', 'fluctuations': 'smoke_lb_on_centered_fluct', 'no-lb': 'smoke_lb_off'}[variant]
+    assert 'Files written with prefix %s' % prefix in default
+    files = ['.dcd', '.log', '_temperature.txt', '_com.txt', '_final.xml', '.chk']
+    if variant != 'no-lb':
+        files.append('_fluid.npz')
+    for suffix in files:
+        assert (tmp_path/(prefix + suffix)).exists(), prefix + suffix
+
+
+def test_opep_main_preset(tmp_path):
+    """opep/main.py --preset smoke: all-atom ubiquitin from data/1ubq.pdb, 76 particles, folded domain 1-72 and the
+    flexible tail 73-76, four residues outside the domain (LEU 73 and ARG 74 take a disordered type, GLY 75 and 76
+    keep theirs), so that the run has folded and disordered residues and pairs between them with the eps of
+    IDR_EPSILON; box of 10 nm; a structure given on the command line replaces that of the preset, and without a
+    structure or a preset the script stops."""
+    script = os.path.join(EXAMPLES, 'opep', 'main.py')
+    def run(arguments):
+        return subprocess.run([sys.executable, script, '--platform', 'Reference', '--steps', '0'] + arguments,
+                              cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    result = run(['--preset', 'smoke'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ('1ubq.pdb: 76 particles in 1 chain; folded domains 1-72; 4 residues outside them, 2 with a disordered '
+            'type') in result.stdout
+    assert 'box 10 nm, 20^3 nodes' in result.stdout
+    opep8 = _opep8()
+    names, chains, positions = opep8.side_chain_beads(os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb'))
+    types = opep8.residue_types(names, [(1, 72)])
+    assert types[72:] == ['DLEU', 'DARG', 'GLY', 'GLY']
+    assert any((a, b) in opep8._IDR_EPSILON for a in types[:72] for b in types[72:74])
+    result = run(['--preset', 'smoke', '--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb')])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'sod1.pdb: 110 particles in 1 chain; folded domains none' in result.stdout
+    result = run([])
+    assert result.returncode != 0 and '--preset' in result.stderr
 
 
 def test_diffusion_fluid_temperature(tmp_path):
