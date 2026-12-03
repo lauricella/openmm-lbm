@@ -47,33 +47,19 @@ form and r0.  The masses of the parameter set, MASSES, are in units of kcal/mol 
 for GLY, ALA and PRO, 75.07-75.22 Da for the others and 102.14 Da for CYS, not the masses of the residues.
 
 Several proteins.  As in cocomo2.py, a structure may hold several chains, each with its own segment or chain
-identifier, and the folded domains of every chain come from a file with one line per chain
-(cocomo2.read_domains()).  The elastic network joins only particles of the same domain, and the chain bonds only
-consecutive particles of the same chain.
+identifier, and the folded domains of every chain come from a file with one line per chain (read_domains()).  The
+elastic network joins only particles of the same domain, and the chain bonds only consecutive particles of the same
+chain.
 
-Run as a script, it builds the model of a protein from an all-atom PDB file (--all-atom) or from a PDB file with one
-particle per residue (--pdb, as --write-beads writes it), with the folded domains given by --domain or --domains (no
-domain: a disordered protein), couples every particle to a lattice Boltzmann fluid, minimizes the energy and runs
---steps steps with the VerletIntegrator; LBMForce is the thermostat.  It prints the energy of the chain bonds, of
-the elastic network and of the nonbonded terms before and after the minimization, then step, potential energy and
-temperature every --report steps.  Defaults: 310 K, friction 10/ps, kinematic viscosity 0.696 nm^2/ps (water at
-310 K), density 1000 kg/m^3 (--density), lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling
-(--stencil, docs/user_guide/interpolation.md).  The lattice spacing, time step and relaxation time tau that the plugin
-uses are printed at the start.
+The driver that runs the model in a lattice Boltzmann fluid is main.py, in this directory.
 """
 
-import argparse
 import math
-import os
 import sys
 
 import numpy as np
 import openmm as mm
-import openmm.app as app
 import openmm.unit as unit
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'cocomo'))
-import cocomo2  # noqa: E402  read_beads(), chain_ranges(), read_domains(), centred()
 
 KCAL = 4.184                                    # kJ/mol per kcal/mol
 MASS_UNIT = 4.184e-4                            # Da per kcal/mol fs^2/A^2
@@ -456,12 +442,106 @@ def pair_parameters(a, b):
     return form, x, _IDR_EPSILON.get((a, b), y)
 
 
+# Structure: the same functions as in cocomo2.py, copied so that this file stands alone (a test in
+# python/tests/TestExamples.py checks that the copies give the same results).
+
+
+def read_beads(path):
+    """Read a coarse-grained PDB file with one bead per residue.
+
+    Returns the residue names, the chain of each bead and the positions in nm (an N x 3 array).  The
+    chain is the segment identifier (columns 73-76) if present, otherwise the chain identifier
+    (column 22); consecutive beads of the same chain are bonded.
+    """
+    names, chains, positions = [], [], []
+    with open(path) as pdb:
+        for line in pdb:
+            if not line.startswith(('ATOM', 'HETATM')):
+                continue
+            names.append(line[17:20].strip())
+            chains.append(line[72:76].strip() or line[21])
+            positions.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+    unknown = sorted(set(names) - set(MASSES))
+    if unknown:
+        raise ValueError('residues not among the 20 amino acids of OPEP8: %s' % ', '.join(unknown))
+    return names, chains, 0.1*np.array(positions)
+
+
+def chain_ranges(chains):
+    """The chains of a structure, in the order of the file, as (start, end) bead indices counted from 0, end
+    excluded: a chain is a run of consecutive beads with the same chain identifier (read_beads()).  Two proteins
+    that follow each other with the same identifier form one chain, bonded at the junction: give every protein its
+    own identifier."""
+    ranges = []
+    for i in range(len(chains)):
+        if i == 0 or chains[i] != chains[i - 1]:
+            ranges.append([i, i + 1])
+        else:
+            ranges[-1][1] = i + 1
+    return [tuple(r) for r in ranges]
+
+
+def read_domains(path, chains):
+    """The folded domains of every chain, from a text file with one line per chain, in the order of the chains in
+    the structure (chain_ranges()), returned as a list of (first, last) in the numbering of the whole structure,
+    counted from 1, both included, as exposure() and elastic_network() take them.
+
+    On each line, the domains of the chain as pairs FIRST LAST separated by commas, in residue numbers counted from
+    1 inside the chain (the position of the bead in its chain, not the residue number of the PDB file), both
+    included, in increasing order and without overlaps; a line with only "-" is a chain without folded domain (a
+    disordered protein: no exposure scaling and no elastic network).  Text after "#" is a comment; empty lines are
+    skipped.  For example, for three chains of 100, 150 and 200 beads,
+
+        10 12, 20 23     # chain 1: two domains
+        2 10             # chain 2: one domain
+        -                # chain 3: disordered
+
+    gives [(10, 12), (20, 23), (102, 110)].  The file must have exactly one line per chain, and every domain must
+    lie inside its chain; an error says where it does not."""
+    ranges = chain_ranges(chains)
+    lines = []
+    with open(path) as text:
+        for number, line in enumerate(text, start=1):
+            line = line.split('#', 1)[0].strip()
+            if line:
+                lines.append((number, line))
+    if len(lines) != len(ranges):
+        raise ValueError('%s has %d lines with domains and the structure %d chains: give one line per chain, in the '
+                         'order of the chains, and "-" for a chain without folded domain' % (
+                             path, len(lines), len(ranges)))
+    domains = []
+    for (number, line), (start, end), chain in zip(lines, ranges, (chains[r[0]] for r in ranges)):
+        if line == '-':
+            continue
+        previous = 0
+        for pair in line.split(','):
+            values = pair.split()
+            if len(values) != 2 or not all(value.isdigit() for value in values):
+                raise ValueError('%s, line %d: expected pairs of whole numbers FIRST LAST separated by commas, or "-", '
+                                 'got %r' % (path, number, pair.strip()))
+            first, last = int(values[0]), int(values[1])
+            if not 1 <= first <= last <= end - start:
+                raise ValueError('%s, line %d: the domain %d %d is not inside chain %s, which has %d residues' % (
+                    path, number, first, last, chain, end - start))
+            if first <= previous:
+                raise ValueError('%s, line %d: the domain %d %d overlaps or precedes the one before it, which ends '
+                                 'at %d' % (path, number, first, last, previous))
+            previous = last
+            domains.append((start + first, start + last))
+    return domains
+
+
+def centred(positions, box):
+    """The positions translated so that their mean is at the centre of the box."""
+    return positions - positions.mean(axis=0) + 0.5*box
+
+
 def side_chain_beads(path):
     """Read an all-atom PDB file and place one particle per residue: at the geometric centre of the heavy atoms of
     the side chain (all but N, CA, C, O and OXT), or at the alpha carbon for GLY, ALA and PRO.
 
     Returns the residue names, the chain of each particle and the positions in nm (an N x 3 array), as
-    cocomo2.read_beads().  Only the ATOM records of the first model are read, hydrogens are skipped and so are
+    read_beads().  Only the ATOM records of the first model are read, hydrogens are skipped and so are
     alternate locations other than the first ("A" or blank).  The chain is the segment identifier (columns 73-76) if
     present, otherwise the chain identifier (column 22).  A residue without the atoms that it needs is an error;
     missing residues are not detected, and the particles on the two sides of a gap would be bonded."""
@@ -502,7 +582,7 @@ def side_chain_beads(path):
 
 
 def write_beads(path, names, chains, positions, box=None):
-    """Write the particles to a PDB file that cocomo2.read_beads() reads: one ATOM record per residue, named CA,
+    """Write the particles to a PDB file that read_beads() reads: one ATOM record per residue, named CA,
     with the position in A and the chain as chain identifier (its first character) and segment identifier."""
     with open(path, 'w') as pdb:
         if box:
@@ -624,127 +704,5 @@ def energies(context):
         unit.kilojoule_per_mole) for group in range(3)]
 
 
-def describe(domains):
-    return ', '.join('%d-%d' % domain for domain in domains) or 'none'
-
-
-def parse_arguments():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument('--all-atom', metavar='PDB', help='all-atom PDB file, converted to one particle per residue')
-    source.add_argument('--pdb', help='PDB file with one particle per residue (as written by --write-beads)')
-    domains = parser.add_mutually_exclusive_group()
-    domains.add_argument('--domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
-                         help='one folded domain, residues counted from 1 in the whole structure')
-    domains.add_argument('--domains', metavar='FILE',
-                         help='folded domains of every chain, one line per chain (cocomo2.read_domains())')
-    parser.add_argument('--write-beads', metavar='PDB', help='write the particles, centred in the box, to this file')
-    parser.add_argument('--box', type=float, default=20.0, help='side of the cubic box (nm, default 20)')
-    parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
-    parser.add_argument('--temperature', type=float, default=310.0, help='temperature (K, default 310)')
-    parser.add_argument('--friction', type=float, default=10.0, help='friction per unit mass (1/ps, default 10)')
-    parser.add_argument('--viscosity', type=float, default=0.696,
-                        help='kinematic viscosity (nm^2/ps, default 0.696, water at 310 K)')
-    parser.add_argument('--drag', choices=('Explicit', 'Centered'), default='Explicit',
-                        help='drag scheme of LBMForce (default Explicit)')
-    parser.add_argument('--stencil', choices=('NearestNode', 'Trilinear', 'ThreePoint', 'Keys'), default='NearestNode',
-                        help='interpolation stencil of the coupling (default NearestNode)')
-    parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
-    parser.add_argument('--fluid-fluctuations', action='store_true', help='fluctuating fluid')
-    parser.add_argument('--dt', type=float, default=0.01, help='time step (ps, default 0.01)')
-    parser.add_argument('--steps', type=int, default=1000, help='steps after the minimization (default 1000)')
-    parser.add_argument('--report', type=int, default=100, help='steps between reports (default 100)')
-    parser.add_argument('--dcd', help='write the trajectory to this DCD file')
-    parser.add_argument('--seed', type=int, default=1, help='random seed (default 1)')
-    parser.add_argument('--platform', help='OpenMM platform (default CUDA, then OpenCL, then Reference)')
-    parser.add_argument('--precision', choices=('single', 'mixed', 'double'), default='mixed',
-                        help='precision on CUDA, OpenCL and HIP (default mixed)')
-    return parser.parse_args()
-
-
-def select_platform(name, precision):
-    """The named platform, or the first available of CUDA, OpenCL and Reference; the precision on CUDA, OpenCL
-    and HIP."""
-    for candidate in [name] if name else ['CUDA', 'OpenCL', 'Reference']:
-        try:
-            platform = mm.Platform.getPlatformByName(candidate)
-        except mm.OpenMMException:
-            if name:
-                raise
-            continue
-        return platform, {'Precision': precision} if candidate in ('CUDA', 'OpenCL', 'HIP') else {}
-
-
-def main():
-    from openmmlbm import LBMForce
-    args = parse_arguments()
-    if args.all_atom:
-        names, chains, positions = side_chain_beads(args.all_atom)
-    else:
-        names, chains, positions = cocomo2.read_beads(args.pdb)
-    positions = cocomo2.centred(positions, args.box)
-    if args.write_beads:
-        write_beads(args.write_beads, names, chains, positions, args.box)
-    domains = cocomo2.read_domains(args.domains, chains) if args.domains else (
-        [tuple(args.domain)] if args.domain else [])
-    types = residue_types(names, domains)
-    bonds = chain_bonds(chains, domains)
-    pairs = elastic_network(positions, domains)
-    system = create_system(types, args.box, bonds, pairs)
-
-    nodes = round(args.box/args.spacing)
-    if abs(nodes*args.spacing - args.box) > 1e-9*args.box:
-        raise ValueError('the box must be a whole number of lattice spacings')
-    force = LBMForce()
-    force.setGridSize(nodes, nodes, nodes)
-    force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
-        unit.dalton/unit.nanometer**3))
-    force.setKinematicViscosity(args.viscosity)
-    force.setFriction(args.friction)
-    force.setTemperature(args.temperature)
-    force.setRandomNumberSeed(args.seed)
-    force.setFluidMomentumRemovalFrequency(1)
-    force.setDragScheme(getattr(LBMForce, args.drag))
-    force.setInterpolationStencil(getattr(LBMForce, args.stencil))
-    force.setFluidFluctuations(args.fluid_fluctuations)
-    for i in range(system.getNumParticles()):
-        force.addParticle(i)
-    force.setForceGroup(3)
-    system.addForce(force)              # the last force of the System, as the centred drag requires
-
-    topology = app.Topology()
-    topology.setPeriodicBoxVectors([mm.Vec3(args.box, 0, 0), mm.Vec3(0, args.box, 0), mm.Vec3(0, 0, args.box)])
-    chain = None
-    for i, kind in enumerate(types):
-        if i == 0 or chains[i] != chains[i - 1]:
-            chain = topology.addChain(chains[i])
-        topology.addAtom('CA', app.element.carbon, topology.addResidue(names[i], chain))
-    platform, properties = select_platform(args.platform, args.precision)
-    simulation = app.Simulation(topology, system, mm.VerletIntegrator(args.dt), platform, properties)
-    simulation.context.setPositions(positions)
-
-    disordered = sum(kind.startswith('D') for kind in types)
-    print('%s: %d particles in %d chain%s; folded domains %s; %d residues with a disordered type' % (
-        args.all_atom or args.pdb, len(types), len(cocomo2.chain_ranges(chains)),
-        '' if len(cocomo2.chain_ranges(chains)) == 1 else 's', describe(domains), disordered))
-    print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %d^3 nodes' % (
-        len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box, nodes))
-    dx, dt, tau = force.getLatticeParametersInContext(simulation.context)
-    print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (
-        dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
-        args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
-    print('Energy (kJ/mol) of the chain bonds, elastic network, nonbonded terms: %.1f %.1f %.1f'
-          % tuple(energies(simulation.context)))
-    simulation.minimizeEnergy(tolerance=100*unit.kilojoule_per_mole/unit.nanometer, maxIterations=500000)
-    print('After the minimization:                                               %.1f %.1f %.1f'
-          % tuple(energies(simulation.context)))
-    simulation.context.setVelocitiesToTemperature(args.temperature, args.seed)
-    simulation.reporters.append(app.StateDataReporter(sys.stdout, args.report, step=True, potentialEnergy=True,
-                                                      temperature=True, speed=True))
-    if args.dcd:
-        simulation.reporters.append(app.DCDReporter(args.dcd, args.report))
-    simulation.step(args.steps)
-
-
 if __name__ == '__main__':
-    main()
+    sys.exit('opep8.py holds the OPEP8 model; run main.py in this directory')

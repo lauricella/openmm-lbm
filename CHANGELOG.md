@@ -11,6 +11,11 @@ versions the API may still change.
   `NearestNode`), and `--density`, the density of the fluid in kg/m³ (default 1000, 993 in `cocomo/kick.py`, as
   before). At the start they print the lattice spacing, time step, relaxation time, density and stencil that the
   plugin uses. With the defaults the runs are those of 0.6.7, file by file. Test in `python/tests/TestExamples.py`.
+- `examples/opep/opep8.py` holds only the OPEP8 model and stands alone: the functions that it took from
+  `cocomo2.py`, `read_beads()`, `chain_ranges()`, `read_domains()` and `centred()`, are copied into it, with a test
+  that they give the same results. The run is in the new driver `examples/opep/main.py`, with the options and
+  defaults of `opep8.py`: the same command gives the same run, file by file. Run as a script, `opep8.py` points to
+  `main.py`.
 
 ## 0.6.7 (2026-12-01)
 

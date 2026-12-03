@@ -289,6 +289,6 @@ submit again and again on a cluster until the run is finished.
   simulation with `openmm.app.Simulation` and reporters, the usual way to run long simulations with
   OpenMM, and flows between open faces of the box.
 - The [API reference](api_reference.md) describes every method of `LBMForce`.
-- `examples/opep/opep8.py` builds a protein with another coarse-grained model, OPEP8 (one particle per residue,
-  folded domains and disordered regions), from an all-atom structure, and runs it in the fluid
-  ([examples](../../examples/README.md#opepopep8py)).
+- `examples/opep/main.py` builds a protein with another coarse-grained model, OPEP8 (one particle per residue,
+  folded domains and disordered regions, in `examples/opep/opep8.py`), from an all-atom structure, and runs it in the
+  fluid ([examples](../../examples/README.md#opepmainpy-and-opepopep8py)).

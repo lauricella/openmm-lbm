@@ -18,7 +18,7 @@ the [tutorial](../docs/user_guide/tutorial.md), which goes through these example
 | [cocomo/poiseuille.py](cocomo/poiseuille.py) | SOD1 in a Poiseuille flow, a channel between two walls driven by a uniform acceleration: drift, rotation, profile of the fluid | 60 x 60 x 100 nodes, 1e6 steps (10 ns) | - | 22 s with `--box 10 10 --height 12 --steps 1000` |
 | [cocomo/msd.py](cocomo/msd.py) | mean square displacement and diffusion coefficient of the centre of mass | - | - | seconds |
 | [cocomo/surface.py](cocomo/surface.py) | solvent accessible surface of each residue of an all-atom structure, the input of the exposure scaling | - | - | 2 s (159 residues) |
-| [opep/opep8.py](opep/opep8.py) | a protein with the OPEP8 model (one particle per residue, folded domains and disordered regions) in the fluid, from an all-atom or a coarse-grained PDB file | $`40^3`$ nodes, 1000 steps | - | 28 s (SOD1, 110 particles) |
+| [opep/main.py](opep/main.py), model in [opep/opep8.py](opep/opep8.py) | a protein with the OPEP8 model (one particle per residue, folded domains and disordered regions) in the fluid, from an all-atom or a coarse-grained PDB file | $`40^3`$ nodes, 1000 steps | - | 28 s (SOD1, 110 particles) |
 
 The times include the start of Python and OpenMM. The thermal example reads the velocities and writes the
 temperature at every step, which costs more than the step itself on a GPU.
@@ -49,7 +49,7 @@ The output files are written in the current directory. Options common to the sim
   script prints $`\tau`$ ([relaxation time](../docs/user_guide/lattice.md#relaxation-time)).
 - `--stencil NearestNode|Trilinear|ThreePoint|Keys`: interpolation stencil of the coupling (default `NearestNode`;
   see [interpolation stencils](../docs/user_guide/interpolation.md)), in the COCOMO2 and OPEP8 scripts
-  (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/opep8.py`). With a
+  (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py`). With a
   stencil other than `NearestNode` the default prefix of `cocomo/diffusion.py` ends with its name in lower case, for
   example `sod1_lb_on_centered_threepoint`.
 - `--density RHO`: density of the fluid in kg/m³, in the same scripts (default 1000, 993 in `cocomo/kick.py`). At
@@ -60,7 +60,7 @@ The output files are written in the current directory. Options common to the sim
   the fluid, but the drag stays: particles and fluid exchange momentum without a thermostat (the same as the coupling
   scheme `NVE`). The default is 0 in the kick and uniform-flow examples and in `fluid/initial_state.py`, 300 K in
   `particle/thermal.py`, 298 K in `cocomo/diffusion.py`, `cocomo/shear.py` and `cocomo/poiseuille.py`, and 310 K in
-  `opep/opep8.py`.
+  `opep/main.py`.
 - `--steps N`: number of steps. Every other parameter has an option too: see `--help`.
 
 ## The examples
@@ -467,23 +467,25 @@ In their first versions on `main`, `shear.py` and `poiseuille.py` did not follow
 the elastic network on 2-109, and `--enm-domain` alone removed the exposure scaling. Now the four scripts behave the
 same; the runs with the default domains have not changed.
 
-### opep/opep8.py
+### opep/main.py and opep/opep8.py
 
 The OPEP8 coarse-grained model of proteins, with one particle per residue, and a short run of a protein in the
 fluid. The folded domains follow OPEPv7 (S. Timr, S. Melchionna, P. Derreumaux, F. Sterpone, J. Phys. Chem. B 127,
-3616 (2023)); OPEP8 adds the disordered regions, with their own types of residue. The text at the top of the file
-gives every term and parameter, and the parameters are in the file.
+3616 (2023)); OPEP8 adds the disordered regions, with their own types of residue. `opep8.py` holds the model: the
+text at the top of the file gives every term and parameter, and the parameters are in the file. It stands alone: the
+functions that read the structure and the domains are the same as in `cocomo2.py`, copied into it. `main.py` runs
+the model in the fluid.
 
 ```bash
-python $EX/opep/opep8.py --all-atom protein.pdb --domains protein.domains --write-beads protein_opep.pdb
-python $EX/opep/opep8.py --pdb protein_opep.pdb --domains protein.domains --steps 100000 --dcd protein.dcd
+python $EX/opep/main.py --all-atom protein.pdb --domains protein.domains --write-beads protein_opep.pdb
+python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps 100000 --dcd protein.dcd
 ```
 
 - **Structure.** `--all-atom` reads an all-atom PDB file and puts one particle per residue at the geometric centre of
   the heavy atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO. Only the ATOM records of the first
   model are read; hydrogens and alternate locations other than the first are left out. Missing residues are not
   detected: the particles on the two sides of a gap are bonded. `--write-beads` writes the particles, centred in the
-  box, to a PDB file that `--pdb` reads back, as `cocomo2.read_beads()` does. The chains follow the same rules as
+  box, to a PDB file that `--pdb` reads back with `read_beads()`, the same as in `cocomo2.py`. The chains follow the same rules as
   in the COCOMO2 scripts ([several proteins in one structure](#several-proteins-in-one-structure)).
 - **Folded domains.** `--domain FIRST LAST` gives one domain in the numbering of the whole structure, `--domains
   FILE` the domains of every chain, in the format of the COCOMO2 scripts. A residue inside a domain has the type of
@@ -502,15 +504,16 @@ python $EX/opep/opep8.py --pdb protein_opep.pdb --domains protein.domains --step
   - Only the pairs joined by a bond or by the elastic network are excluded.
 - **Masses.** The masses of the parameter set are 55.04 Da for GLY, ALA and PRO, 75.07-75.22 Da for the other
   residues and 102.14 Da for CYS. They are not the masses of the amino acids.
-- **Run.** The script minimizes the energy, sets the velocities at the temperature and runs `--steps` steps with
+- **Run.** `main.py` minimizes the energy, sets the velocities at the temperature and runs `--steps` steps with
   the `VerletIntegrator`; LBMForce is the thermostat. It prints the energy of the bonds, of the elastic network and
   of the nonbonded terms before and after the minimization, then step, potential energy and temperature every
   `--report` steps; `--dcd` writes the trajectory. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps (water
   at 310 K), lattice spacing 0.5 nm, time step 10 fs, box 20 nm.
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.
-- **Functions.** `side_chain_beads()`, `write_beads()`, `residue_types()`, `chain_bonds()`, `elastic_network()`,
-  `pair_parameters()`, `nonbonded_force()` and `create_system()` can be used in other scripts. `create_system()`
+- **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,
+  `chain_ranges()`, `read_domains()`, `centred()`, `residue_types()`, `chain_bonds()`, `elastic_network()`,
+  `pair_parameters()`, `nonbonded_force()` and `create_system()`, can be used in other scripts. `create_system()`
   puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2.
 
 For example, SOD1 from the coarse-grained file of the COCOMO2 examples, held by an elastic network over the whole
@@ -518,7 +521,7 @@ chain (its particles are those of the COCOMO2 model, not the centres of the side
 which is enough for a check):
 
 ```bash
-python $EX/opep/opep8.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 --steps 2000
+python $EX/opep/main.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 --steps 2000
 ```
 
 ### Data

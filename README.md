@@ -9,7 +9,7 @@ centred drag, at the nearest node or through an interpolation stencil, run on al
 HIP), with one domain or with the lattice divided over MPI ranks, one GPU per rank ([running on several
 GPUs](docs/user_guide/parallel.md)); the platforms agree with each other.
 Version 0.6.7 adds an example with another coarse-grained model of proteins, OPEP8, with folded domains and
-disordered regions ([examples](examples/README.md#opepopep8py)), and explains how to hold coupled particles in place
+disordered regions ([examples](examples/README.md#opepmainpy-and-opepopep8py)), and explains how to hold coupled particles in place
 with a restraint ([particles held in place](docs/user_guide/api_reference.md#particles-held-in-place)).
 Version 0.6.6 adds two examples of a protein in a flow out of equilibrium, a double Couette flow
 between moving open faces and a Poiseuille flow between walls, with a repulsive wall potential for the beads

@@ -61,9 +61,9 @@ CASES = [
                               '--wall-potential', 'hertz', '--wall-epsilon', '50', '--wall-sigma', '0.8']),
     ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '14', '--steps', '20', '--report', '10', '--position',
                               '-2', '--no-fluid-fluctuations', '--drag', 'Explicit', '--vtk', '10']),
-    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--domain', '1', '110', '--box',
+    ('opep/main.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--domain', '1', '110', '--box',
                        '9', '--steps', '5', '--report', '5']),
-    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
+    ('opep/main.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
                        '--report', '5', '--drag', 'Centered', '--fluid-fluctuations', '--write-beads', 'beads.pdb']),
 ]
 
@@ -117,7 +117,7 @@ STENCIL_RUNS = [
      '1000', 'run_motion.txt'),
     ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10', '--output',
                               'run'], '1000', 'run_motion.txt'),
-    ('opep/opep8.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
+    ('opep/main.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
                        '--report', '5'], '1000', None),
 ]
 
@@ -634,6 +634,43 @@ def test_opep8_pair_energies():
     assert forms == {'12-6', 'opep', 'opem'}
     assert opep8.pair_parameters('DARG', 'DASP')[2] == 1.3 != opep8.pair_parameters('ARG', 'ASP')[2]
     assert opep8.pair_parameters('DSER', 'VAL') == opep8.pair_parameters('SER', 'VAL')
+
+
+def test_opep8_structure_functions(tmp_path):
+    """The functions copied from cocomo2.py into opep8.py, so that it stands alone, give the same results: particles,
+    chains, centring, chain ranges and domains (and the same errors); and opep8.py run as a script points to main.py."""
+    import numpy as np
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import cocomo2
+    opep8 = _opep8()
+    data = os.path.join(EXAMPLES, 'cocomo', 'data')
+    for name in ('sod1.pdb', 'ubiquitin.pdb', 'rlp.pdb', 'GRGDSPYS.pdb'):
+        a, b = cocomo2.read_beads(os.path.join(data, name)), opep8.read_beads(os.path.join(data, name))
+        assert a[0] == b[0] and a[1] == b[1] and np.array_equal(a[2], b[2])
+        assert np.array_equal(cocomo2.centred(a[2], 12.0), opep8.centred(b[2], 12.0))
+    # three chains of SOD1, with a domains file of three lines
+    names, chains, positions = opep8.read_beads(os.path.join(data, 'sod1.pdb'))
+    three = tmp_path/'three.pdb'
+    opep8.write_beads(str(three), names*3, ['A']*len(names) + ['B']*len(names) + ['C']*len(names),
+                      np.concatenate([positions, positions + 3.0, positions + 6.0]), 15.0)
+    a, b = cocomo2.read_beads(str(three)), opep8.read_beads(str(three))
+    assert a[1] == b[1] and cocomo2.chain_ranges(a[1]) == opep8.chain_ranges(b[1]) == [(0, 110), (110, 220), (220, 330)]
+    good = tmp_path/'good.domains'
+    good.write_text('1 108   # chain A\n-\n10 20, 30 40\n')
+    assert cocomo2.read_domains(str(good), a[1]) == opep8.read_domains(str(good), b[1]) == [
+        (1, 108), (230, 240), (250, 260)]
+    for text in ('1 108\n-\n', '1 120\n-\n-\n', '10 20, 15 30\n-\n-\n', '1 x\n-\n-\n'):
+        bad = tmp_path/'bad.domains'
+        bad.write_text(text)
+        messages = []
+        for module in (cocomo2, opep8):
+            with pytest.raises(ValueError) as error:
+                module.read_domains(str(bad), a[1])
+            messages.append(str(error.value))
+        assert messages[0] == messages[1]
+    result = subprocess.run([sys.executable, os.path.join(EXAMPLES, 'opep', 'opep8.py')], capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode != 0 and 'main.py' in result.stderr
 
 
 def test_opep8_topology(tmp_path):
