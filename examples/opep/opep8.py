@@ -66,6 +66,10 @@ import numpy as np
 import openmm as mm
 import openmm.unit as unit
 
+MODEL = 'OPEP8'
+MAPPING = 'side-chain centres (alpha carbons for GLY, ALA and PRO)'   # in the REMARK of write_beads()
+BEADS_REMARK = 'openmm-lbm beads:'
+
 KCAL = 4.184                                    # kJ/mol per kcal/mol
 MASS_UNIT = 4.184e-4                            # Da per kcal/mol fs^2/A^2
 CALPHA = {'GLY', 'ALA', 'PRO'}                  # one particle at the alpha carbon, no disordered type
@@ -458,20 +462,58 @@ def read_beads(path):
 
     Returns the residue names, the chain of each bead and the positions in nm (an N x 3 array).  The
     chain is the segment identifier (columns 73-76) if present, otherwise the chain identifier
-    (column 22); consecutive beads of the same chain are bonded.
+    (column 22); consecutive beads of the same chain are bonded.  The file may come from anywhere: the
+    position of each record is taken as it is, whatever the name of its atom.  check_one_per_residue() stops at
+    a file with several records for a residue, as an all-atom file (side_chain_beads() reads those), and
+    warn_mapping() warns about a file that write_beads() of the other model wrote.
     """
-    names, chains, positions = [], [], []
+    names, chains, numbers, positions, remark = [], [], [], [], None
     with open(path) as pdb:
         for line in pdb:
+            if line.startswith('REMARK') and BEADS_REMARK in line:
+                remark = line.split(BEADS_REMARK, 1)[1].strip()
             if not line.startswith(('ATOM', 'HETATM')):
                 continue
             names.append(line[17:20].strip())
             chains.append(line[72:76].strip() or line[21])
+            numbers.append(line[22:27])
             positions.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+    check_one_per_residue(path, names, chains, numbers)
     unknown = sorted(set(names) - set(MASSES))
     if unknown:
         raise ValueError('residues not among the 20 amino acids of OPEP8: %s' % ', '.join(unknown))
+    warn_mapping(path, remark)
     return names, chains, 0.1*np.array(positions)
+
+
+def check_one_per_residue(path, names, chains, numbers):
+    """Stop at a PDB file that is not one particle per residue.  numbers are the residue number and insertion code
+    of every record (columns 23-27).  Two records one after the other with the same chain and number are two atoms
+    of one residue: an all-atom file.  A number that comes back after other residues of its chain means two chains
+    with the same identifier one after the other, which would be read as one chain.  Records without a residue
+    number are not checked."""
+    seen = set()
+    for i, (chain, number) in enumerate(zip(chains, numbers)):
+        if i > 0 and chain != chains[i - 1]:
+            seen = set()                        # a new chain: the numbers may start again
+        if not number[:4].strip():
+            continue
+        where = '%s: residue %s %s of chain %s' % (path, names[i], number.strip(), chain)
+        if i > 0 and chain == chains[i - 1] and number == numbers[i - 1]:
+            raise ValueError('%s has more than one record: this file is not one particle per residue (an all-atom '
+                             'file? the scripts read it with --all-atom)' % where)
+        if number in seen:
+            raise ValueError('%s comes back after other residues of the chain: two chains with the same identifier '
+                             'one after the other? Give each chain its own segment or chain identifier' % where)
+        seen.add(number)
+
+
+def warn_mapping(path, remark):
+    """A warning when the file was written by write_beads() of another model (remark, the text after BEADS_REMARK):
+    its particles sit elsewhere in the residues, and they are used as they are."""
+    if remark and remark.split(',')[0] != MODEL:
+        print('Warning: %s holds the beads of %s; in %s they sit at the %s, and these positions are used as they '
+              'are' % (path, remark, MODEL, MAPPING), file=sys.stderr)
 
 
 def chain_ranges(chains):
@@ -600,9 +642,11 @@ def side_chain_beads(path):
     Returns the residue names, the chain of each particle and the positions in nm (an N x 3 array), as
     read_beads().  Only the ATOM records of the first model are read, hydrogens are skipped and so are
     alternate locations other than the first ("A" or blank).  The chain is the segment identifier (columns 73-76) if
-    present, otherwise the chain identifier (column 22).  A residue without the atoms that it needs is an error;
-    missing residues are not detected, and the particles on the two sides of a gap would be bonded."""
-    residues = {}
+    present, otherwise the chain identifier (column 22).  A residue without the atoms that it needs is an error, and
+    so is a residue whose records come back after those of other residues (two chains with the same identifier one
+    after the other); missing residues are not detected, and the particles on the two sides of a gap would be
+    bonded."""
+    residues, last = {}, None
     with open(path) as pdb:
         for line in pdb:
             if line.startswith('ENDMDL'):
@@ -615,6 +659,10 @@ def side_chain_beads(path):
                 continue
             key = (line[72:76].strip() or line[21], line[22:27])
             name = line[17:20].strip()
+            if key != last and key in residues:
+                raise ValueError('%s: residue %s %s of chain %s comes back after other residues: two chains with the '
+                                 'same identifier one after the other?' % (path, name, key[1].strip(), key[0]))
+            last = key
             residue = residues.setdefault(key, (name, {}))
             residue[1][atom] = [float(line[30:38]), float(line[38:46]), float(line[46:54])]
     names, chains, positions = [], [], []
@@ -639,16 +687,27 @@ def side_chain_beads(path):
 
 
 def write_beads(path, names, chains, positions, box=None):
-    """Write the particles to a PDB file that read_beads() reads: one ATOM record per residue, named CA,
-    with the position in A and the chain as chain identifier (its first character) and segment identifier."""
+    """Write the particles to a PDB file that read_beads() of COCOMO2 and OPEP8 reads: a REMARK with the model and
+    where its particles sit, then one ATOM record per residue, named CA, with the position in A, the chain as chain
+    identifier (its first character) and segment identifier (its first four), and the residues numbered from 1 in
+    each chain.  Two different chains one after the other with the same first four characters, or a chain of more
+    than 9999 residues, would not be read back as they are: they are an error."""
+    for i in range(1, len(chains)):
+        if chains[i] != chains[i - 1] and chains[i][:4] == chains[i - 1][:4]:
+            raise ValueError('chains %s and %s, one after the other, have the same segment identifier %s in a PDB '
+                             'file' % (chains[i - 1], chains[i], chains[i][:4]))
+    for start, end in chain_ranges(chains):
+        if end - start > 9999:
+            raise ValueError('chain %s has %d residues: a PDB file numbers at most 9999' % (chains[start], end - start))
     with open(path, 'w') as pdb:
+        pdb.write('REMARK   1 %s %s, %s\n' % (BEADS_REMARK, MODEL, MAPPING))
         if box:
             pdb.write('CRYST1%9.3f%9.3f%9.3f  90.00  90.00  90.00 P 1           1\n' % (10*box, 10*box, 10*box))
         number = 0
         for i, (name, chain, xyz) in enumerate(zip(names, chains, 10*np.asarray(positions))):
             number = 1 if i == 0 or chain != chains[i - 1] else number + 1
             pdb.write('ATOM  %5d  CA  %3s %1s%4d    %8.3f%8.3f%8.3f  1.00  0.00      %-4s C\n' % (
-                (i + 1) % 100000, name, chain[:1], number % 10000, xyz[0], xyz[1], xyz[2], chain[:4]))
+                (i + 1) % 100000, name, chain[:1], number, xyz[0], xyz[1], xyz[2], chain[:4]))
         pdb.write('END\n')
 
 

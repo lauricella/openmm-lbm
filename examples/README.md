@@ -188,7 +188,9 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
 - `--pdb` and `--surface` run another structure with the parameters of the preset (its structure, surface and
   domains are then not used; a structure without domain options is a disordered protein), also one with several
   proteins, each with its own folded domains (`--domains FILE`): see
-  [several proteins in one structure](#several-proteins-in-one-structure).
+  [several proteins in one structure](#several-proteins-in-one-structure). `--all-atom FILE` instead of `--pdb`
+  reads an all-atom structure, with a bead at the alpha carbon of every residue (see
+  [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue)).
 
 ### cocomo/kick.py
 
@@ -338,8 +340,8 @@ python $EX/cocomo/poiseuille.py --position -10        # 10 nm below the centre l
 ### Several proteins in one structure
 
 `cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py` and `cocomo/poiseuille.py` run any coarse-grained
-structure (`--pdb`), also one with several proteins, or several copies of one, each folded protein held by its own
-elastic network.
+structure (`--pdb`) or all-atom structure (`--all-atom`), also one with several proteins, or several copies of one,
+each folded protein held by its own elastic network.
 
 - **The PDB file.** One bead per residue, as `cocomo2.read_beads()` reads it: the residue name in columns 18-20 and
   the position in Å in columns 31-54. The chain of a bead is its segment identifier (columns 73-76) or, without it,
@@ -407,6 +409,36 @@ python $EX/cocomo/shear.py --pdb three.pdb --surface $EX/cocomo/data/sod1.surfac
 
 `diffusion.py` looks for a `--pdb` or `--surface` file that is not in the working directory in `cocomo/data/`; the
 other scripts take the paths as given.
+
+### The structure files: all-atom and one bead per residue
+
+The COCOMO2 scripts and `opep/main.py` read a structure in two forms, given by two options that exclude each other:
+- `--all-atom FILE`, an all-atom PDB file, reduced to one particle per residue by the mapping of the model:
+  COCOMO2 puts it at the alpha carbon (`cocomo2.alpha_carbon_beads()`), OPEP8 at the geometric centre of the heavy
+  atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO (`opep8.side_chain_beads()`). Only the ATOM
+  records of the first model are read, with the first alternate location. A residue is a chain identifier (or segment
+  identifier) with a residue number and an insertion code; a residue whose records come back after those of other
+  residues, as in two chains with the same identifier one after the other, is an error.
+- `--pdb FILE`, one particle per residue from any source, whatever the name of its atoms (`read_beads()`): the
+  positions are used as they are. A file with more than one record for a residue (same chain, residue number and
+  insertion code), as an all-atom file, stops the script with a pointer to `--all-atom`; a residue number that comes
+  back after other residues of its chain is also an error. Records without residue numbers are not checked.
+
+`--write-beads FILE` (in `cocomo/diffusion.py` and `opep/main.py`) writes the particles, centred in the box, to a
+file that `--pdb` of both models reads: one ATOM record per residue named CA, numbered from 1 in each chain, with
+the chain as chain identifier (its first character) and segment identifier (its first four characters), after a
+line that names the model and its mapping, for example
+`REMARK   1 openmm-lbm beads: COCOMO2, alpha carbons`. Two different chains one after the other with the same
+first four characters, or a chain of more than 9999 residues, cannot be written so that they are read back: they
+are an error.
+
+A file of one model given to the other with `--pdb` keeps its positions, and the script prints a warning: the two
+models place their particles differently (in ubiquitin, 1UBQ, 0.26 nm apart for the median residue with a side
+chain, 0.19-0.36 nm for 80 % of them, 0 for GLY, ALA and PRO), and from alpha carbons the side chains cannot be
+rebuilt. This is meant to continue a configuration, for example an equilibrated condensate, with
+the other model, followed by a minimization and an equilibration. The elastic network of the folded domains then
+takes its distances from these positions, and the exposure of COCOMO2 still needs the surface of the all-atom
+structure (`--surface`). For a new protein start from the all-atom file.
 
 ### cocomo/cocomo2.py
 
@@ -500,8 +532,9 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   the heavy atoms of the side chain, or at the alpha carbon for GLY, ALA and PRO. Only the ATOM records of the first
   model are read; hydrogens and alternate locations other than the first are left out. Missing residues are not
   detected: the particles on the two sides of a gap are bonded. `--write-beads` writes the particles, centred in the
-  box, to a PDB file that `--pdb` reads back with `read_beads()`, the same as in `cocomo2.py`. The chains follow the same rules as
-  in the COCOMO2 scripts ([several proteins in one structure](#several-proteins-in-one-structure)).
+  box, to a PDB file that `--pdb` reads back with `read_beads()`, the same as in `cocomo2.py`. The chains follow the
+  same rules as in the COCOMO2 scripts ([several proteins in one structure](#several-proteins-in-one-structure)), and
+  the files as in [the structure files](#the-structure-files-all-atom-and-one-bead-per-residue).
 - **Folded domains.** `--domain FIRST LAST` gives one domain in the numbering of the whole structure, `--domains
   FILE` the domains of every chain, in the format of the COCOMO2 scripts. A residue inside a domain has the type of
   its amino acid; outside the domains it has the type of a disordered region (DARG, DASP, ...), except GLY, ALA and

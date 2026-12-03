@@ -36,7 +36,8 @@ The output file has one line per step from the kick: time (ps), velocity of the 
 norm of that velocity (nm/ps), position of the centre of mass x y z (nm), radius of gyration (nm).  With --repeats
 these are the means over the kicks, and a last column gives the standard error of the mean of vx.
 
-Another structure, or several proteins: --pdb gives a coarse-grained PDB file instead of the preset, --surface the
+Another structure, or several proteins: --pdb gives a coarse-grained PDB file instead of the preset (or --all-atom an
+all-atom file, with a bead at the alpha carbon of every residue, as in diffusion.py), --surface the
 surface of each residue (one file, or one per chain in the order of the chains, "-" for a chain without folded
 domain), and the folded domains are given as
 in diffusion.py: --domain FIRST LAST (and --enm-domain) for one range of the whole structure, or --domains FILE (and
@@ -90,7 +91,10 @@ def parse_arguments():
                         'the elastic network (default from the preset)')
     parser.add_argument('--enm-domain', type=int, nargs=2, metavar=('FIRST', 'LAST'),
                         help='residues joined by the elastic network, when they differ from --domain')
-    parser.add_argument('--pdb', help='coarse-grained structure instead of that of the preset')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--pdb', help='coarse-grained structure instead of that of the preset')
+    source.add_argument('--all-atom', metavar='PDB',
+                        help='all-atom structure instead of that of the preset, one bead per residue at the alpha carbon')
     parser.add_argument('--surface', nargs='+', metavar='FILE',
                         help='surface of each residue in nm^2 for --pdb: one file, or one per chain in their order, '
                         '"-" for a chain without folded domain')
@@ -142,7 +146,7 @@ def parse_arguments():
                      '--enm-domains), not both')
     if args.domain is not None and args.enm_domain is None:
         args.enm_domain = args.domain          # one folded domain for both, instead of the ranges of the preset
-    if args.pdb is None:
+    if args.pdb is None and args.all_atom is None:
         args.pdb = os.path.join(DATA, preset['pdb'])
         if args.surface is None and preset['surface']:
             args.surface = [os.path.join(DATA, preset['surface'])]
@@ -175,7 +179,10 @@ def main():
     args = parse_arguments()
     preset = PRESETS[args.preset]
     box = args.nodes*args.spacing
-    names, chains, positions = cocomo2.read_beads(args.pdb)
+    if args.all_atom:
+        names, chains, positions = cocomo2.alpha_carbon_beads(args.all_atom)
+    else:
+        names, chains, positions = cocomo2.read_beads(args.pdb)
     positions = cocomo2.centred(positions, box)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
     xi = None
@@ -222,7 +229,7 @@ def main():
         context.setPositions(positions)
         if r == 0:
             print('Platform %s; %s: %d beads in %d chain(s), %.1f Da, %d elastic bonds; box %.1f nm' % (
-                platform.getName(), os.path.basename(args.pdb), len(names), len(cocomo2.chain_ranges(chains)),
+                platform.getName(), os.path.basename(args.all_atom or args.pdb), len(names), len(cocomo2.chain_ranges(chains)),
                 masses.sum(), len(pairs), box))
             print('Folded domains %s; elastic network %s' % (
                 ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))

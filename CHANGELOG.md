@@ -36,6 +36,16 @@ versions the API may still change.
   arguments `restrained`, `positions` and `restraint_k` of their `create_system()`. Without these options the runs
   are those of before, file by file. Tests of the functions (energy and force across a face of the box, errors), of
   the options in the five scripts, and of the restart with restraints.
+- All-atom and one-bead-per-residue structures in both models. The COCOMO2 scripts take `--all-atom FILE` instead
+  of `--pdb`, with a bead at the alpha carbon of every residue (new `cocomo2.alpha_carbon_beads()`), and
+  `cocomo/diffusion.py` takes `--write-beads`. `read_beads()` of both models stops at a file with more than one
+  record for a residue (an all-atom file given to `--pdb`, with a pointer to `--all-atom`) and at a residue number
+  that comes back after other residues of its chain (two chains with the same identifier one after the other);
+  `alpha_carbon_beads()` and `opep8.side_chain_beads()` stop at a residue that comes back. `write_beads()`, now in
+  both models, writes a REMARK with the model and its mapping, and refuses chains that would not be read back;
+  `read_beads()` warns when it reads the file of the other model, whose particles sit elsewhere in the residues,
+  and uses the positions as they are. The `--write-beads` file of `opep/main.py` gains that REMARK line. Tests of
+  the readers and writers of both models and of the options.
 
 ## 0.6.7 (2026-12-01)
 

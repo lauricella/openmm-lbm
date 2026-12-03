@@ -27,12 +27,16 @@ All use a lattice spacing of 0.5 nm, water density, 298 K and the removal of the
 every step.  For a protein in water pass the viscosity of water at the temperature of the run, in nm^2/ps:
 --viscosity 0.893 at 298 K, --viscosity 0.696 --temperature 310 at 310 K.
 
-Another structure: --pdb, a coarse-grained PDB file with one bead per residue, and --surface, the solvent accessible
-surface of each residue in nm^2 (cocomo2.py, surface.py), with --domain FIRST LAST for its folded domain (residues
-counted from 1: the exposure scaling and, without --enm-domain, the elastic network); a structure without --domain
-is a disordered protein.  The preset then gives only the parameters of the run (box, friction, viscosity, time step,
-steps), not its structure, surface or domains.  A --pdb or --surface file that is not in the working directory is
-looked for in data/.
+Another structure: --pdb, a coarse-grained PDB file with one bead per residue from any source (cocomo2.read_beads(),
+which stops at an all-atom file), or --all-atom, an all-atom PDB file with a bead at the alpha carbon of every
+residue (cocomo2.alpha_carbon_beads()), and --surface, the solvent accessible surface of each residue in nm^2
+(cocomo2.py, surface.py), with --domain FIRST LAST for its folded domain (residues counted from 1: the exposure
+scaling and, without --enm-domain, the elastic network); a structure without --domain is a disordered protein.  The
+preset then gives only the parameters of the run (box, friction, viscosity, time step, steps), not its structure,
+surface or domains.  A --pdb, --all-atom or --surface file that is not in the working directory is looked for in
+data/.  --write-beads FILE writes the beads, centred in the box, to a PDB file that --pdb reads back, with a REMARK
+that names the model; a file written by the OPEP8 example (its particles at the centres of the side chains) is read
+as it is, with a warning.
 
 Several proteins.  The PDB file may hold several chains, for example several proteins or several copies of one, each
 with its own identifier (segment identifier, columns 73-76, or chain identifier, column 22): consecutive beads with
@@ -138,7 +142,11 @@ def parse_arguments():
     parser.add_argument('--steps', type=int, help='number of production steps')
     parser.add_argument('--report', type=int, help='steps between reports')
     parser.add_argument('--seed', type=int, default=1234, help='random number seed (default 1234)')
-    parser.add_argument('--pdb', help='coarse-grained structure (default from the preset, in data/)')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--pdb', help='coarse-grained structure, one bead per residue (default from the preset, in '
+                        'data/)')
+    source.add_argument('--all-atom', metavar='PDB', help='all-atom structure, one bead per residue at the alpha carbon')
+    parser.add_argument('--write-beads', metavar='PDB', help='write the beads, centred in the box, to this file')
     parser.add_argument('--surface', nargs='+', metavar='FILE',
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
                         'order of the chains, "-" for a chain without folded domain (default from the preset)')
@@ -178,9 +186,9 @@ def parse_arguments():
                      '--enm-domains), not both')
     if args.domain is not None and args.enm_domain is None:
         args.enm_domain = args.domain          # one folded domain for both, instead of the ranges of the preset
-    structure = args.pdb is not None           # another structure than that of the preset
+    structure = args.pdb is not None or args.all_atom is not None   # another structure than that of the preset
     for key, value in PRESETS[args.preset].items():
-        if key in ('domain', 'enm_domain', 'surface') and structure or key in ('domain', 'enm_domain') and (
+        if key in ('pdb', 'domain', 'enm_domain', 'surface') and structure or key in ('domain', 'enm_domain') and (
                 args.domains or args.enm_domains):
             continue                           # the surface and the ranges of the preset belong to its structure
         if getattr(args, key) is None:
@@ -189,6 +197,8 @@ def parse_arguments():
         args.surface = [args.surface]
     if args.pdb is not None and not os.path.exists(args.pdb):
         args.pdb = os.path.join(DATA, args.pdb)
+    if args.all_atom is not None and not os.path.exists(args.all_atom):
+        args.all_atom = os.path.join(DATA, args.all_atom)
     if args.surface:
         args.surface = [value if value == '-' or os.path.exists(value) else os.path.join(DATA, value)
                         for value in args.surface]
@@ -302,9 +312,14 @@ def truncate(file, lastValue, column=0):
 
 def main():
     args = parse_arguments()
-    names, chains, positions = cocomo2.read_beads(args.pdb)
+    if args.all_atom:
+        names, chains, positions = cocomo2.alpha_carbon_beads(args.all_atom)
+    else:
+        names, chains, positions = cocomo2.read_beads(args.pdb)
     ranges = cocomo2.chain_ranges(chains)
     positions = cocomo2.centred(positions, args.box)
+    if args.write_beads:
+        cocomo2.write_beads(args.write_beads, names, chains, positions, args.box)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
     if exposed and not args.surface:
         raise ValueError('folded domains need the surface of every residue (--surface)')
@@ -351,7 +366,8 @@ def main():
     simulation.context.setPositions(positions)
 
     print('Structure %s: %d beads in %d chain%s; folded domains %s; elastic network %s' % (
-        args.pdb, len(names), len(ranges), '' if len(ranges) == 1 else 's', describe(exposed), describe(network)))
+        args.all_atom or args.pdb, len(names), len(ranges), '' if len(ranges) == 1 else 's', describe(exposed),
+        describe(network)))
     if restrained:
         print(cocomo2.restraint_summary(restrained, args.restrain_k))
     print('Platform %s; %d beads, %d elastic bonds, box %g nm, %s' % (

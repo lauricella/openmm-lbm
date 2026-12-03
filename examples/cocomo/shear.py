@@ -91,7 +91,8 @@ Options (python shear.py --help lists them with their defaults):
   faces       --wall-potential none|wca|hertz (default none: the faces do not act on the beads), --wall-epsilon
               (kJ/mol, default 2.5 for wca, about k_B T at 300 K, and 125 for hertz, about 50 k_B T), --wall-sigma
               (nm, default 0.5)
-  structure   --pdb FILE (default data/sod1.pdb), --surface FILE [FILE ...] (one file, or one per chain, "-" for a
+  structure   --pdb FILE (default data/sod1.pdb) or --all-atom FILE (an all-atom file, one bead per residue at the
+              alpha carbon), --surface FILE [FILE ...] (one file, or one per chain, "-" for a
               chain without folded domain; default data/sod1.surface), --domain FIRST LAST and --enm-domain FIRST
               LAST (one folded domain of the whole structure for the exposure scaling and the elastic network;
               default 1 108 and 2 109 for SOD1; --domain alone sets both, --enm-domain alone keeps the exposure
@@ -214,7 +215,9 @@ def parse_arguments():
 def add_structure_arguments(parser):
     """The options of the structure: the PDB file, the surface of the residues, the folded domains and the
     restraints."""
-    parser.add_argument('--pdb', help='coarse-grained structure, one bead per residue (default data/sod1.pdb)')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--pdb', help='coarse-grained structure, one bead per residue (default data/sod1.pdb)')
+    source.add_argument('--all-atom', metavar='PDB', help='all-atom structure, one bead per residue at the alpha carbon')
     parser.add_argument('--surface', nargs='+', metavar='FILE',
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
                         'order of the chains, "-" for a chain without folded domain (default data/sod1.surface with '
@@ -245,7 +248,7 @@ def check_structure_arguments(parser, args):
                      '--enm-domains), not both')
     if args.domain is not None and args.enm_domain is None:
         args.enm_domain = args.domain                 # one folded domain for both
-    if args.pdb is None:
+    if args.pdb is None and args.all_atom is None:
         args.pdb = os.path.join(DATA, 'sod1.pdb')
         if args.surface is None:
             args.surface = [os.path.join(DATA, 'sod1.surface')]
@@ -261,12 +264,15 @@ def check_structure_arguments(parser, args):
 def build_structure(args):
     """Names, chains, positions (nm), the chains as bead ranges, the scaling factors xi and the pairs of the
     elastic network of the structure of the options."""
-    names, chains, positions = cocomo2.read_beads(args.pdb)
+    if args.all_atom:
+        names, chains, positions = cocomo2.alpha_carbon_beads(args.all_atom)
+    else:
+        names, chains, positions = cocomo2.read_beads(args.pdb)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
     xi = cocomo2.exposure(names, cocomo2.read_surfaces(args.surface, chains), exposed) if exposed else None
     pairs = cocomo2.elastic_network(positions, network)
     print('Structure %s: %d beads in %d chain(s); folded domains %s; elastic network %s' % (
-        args.pdb, len(names), len(cocomo2.chain_ranges(chains)),
+        args.all_atom or args.pdb, len(names), len(cocomo2.chain_ranges(chains)),
         ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
     return names, chains, positions, cocomo2.chain_ranges(chains), xi, pairs
 

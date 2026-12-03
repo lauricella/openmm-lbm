@@ -66,7 +66,8 @@ Options (python poiseuille.py --help lists them with their defaults):
               default 30 30); every side a whole number of lattice spacings
   protein     --position DZ (nm, default 0: start of the centre of the structure from the centre line, negative
               below)
-  structure   --pdb FILE (default data/sod1.pdb), --surface FILE [FILE ...] (one file, or one per chain, "-" for a
+  structure   --pdb FILE (default data/sod1.pdb) or --all-atom FILE (an all-atom file, one bead per residue at the
+              alpha carbon), --surface FILE [FILE ...] (one file, or one per chain, "-" for a
               chain without folded domain), --domain
               FIRST LAST and --enm-domain FIRST LAST (one folded domain of the whole structure; default 1 108 and
               2 109 for SOD1; --domain alone sets both, --enm-domain alone keeps the exposure 1 108 of SOD1), or

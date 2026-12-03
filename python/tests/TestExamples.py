@@ -802,6 +802,85 @@ def test_restraints(tmp_path):
         assert not any(isinstance(force, mm.CustomExternalForce) for force in system.getForces())
 
 
+def test_structure_files(tmp_path, capsys):
+    """All-atom and coarse-grained structures in cocomo2.py and opep8.py: alpha_carbon_beads() keeps the CA of
+    every residue of 1UBQ; read_beads() of both models stops, with the same message, at an all-atom file and at two
+    chains with the same identifier one after the other, and accepts records without residue numbers; the all-atom
+    readers stop at a residue that comes back; write_beads() writes a REMARK with the model, read_beads() of the other
+    model warns about it and reads the same positions, and an export that would not be read back is an error."""
+    import numpy as np
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import cocomo2
+    opep8 = _opep8()
+    ubq = os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb')
+    names, chains, positions = cocomo2.alpha_carbon_beads(ubq)
+    ca = [line for line in open(ubq) if line.startswith('ATOM') and line[12:16] == ' CA ']
+    assert len(names) == 76 and names == [line[17:20] for line in ca] and set(chains) == {'A'}
+    assert np.allclose(positions, [[0.1*float(line[i:i + 8]) for i in (30, 38, 46)] for line in ca], rtol=0, atol=1e-12)
+    def same_error(path, *phrases):
+        messages = []
+        for module in (cocomo2, opep8):
+            with pytest.raises(ValueError) as error:
+                module.read_beads(str(path))
+            messages.append(str(error.value))
+        assert messages[0] == messages[1] and all(phrase in messages[0] for phrase in phrases), messages
+    same_error(ubq, 'residue MET 1 of chain A has more than one record', '--all-atom')
+    twice = tmp_path/'twice.pdb'                        # two copies of a peptide, both chain A, one after the other
+    record = 'ATOM  %5d  CA  %3s A%4s    %8.3f%8.3f%8.3f  1.00  0.00           C\n'
+    twice.write_text(''.join(record % (i + 1, 'GLY', 1 + i % 3, i, 0, 0) for i in range(6)))
+    same_error(twice, 'residue GLY 1 of chain A comes back')
+    blank = tmp_path/'blank.pdb'                        # no residue numbers: nothing to check
+    blank.write_text(''.join(record % (i + 1, 'GLY', '', i, 0, 0) for i in range(6)))
+    assert cocomo2.read_beads(str(blank))[0] == opep8.read_beads(str(blank))[0] == ['GLY']*6
+    atoms = tmp_path/'atoms.pdb'                        # all-atom: residue 1 of chain A again after residue 2
+    atoms.write_text(''.join('ATOM  %5d  CA  GLY A%4d    %8.3f%8.3f%8.3f  1.00  0.00           C\n' % (
+        i + 1, number, i, 0, 0) for i, number in enumerate((1, 2, 1))))
+    for reader in (cocomo2.alpha_carbon_beads, opep8.side_chain_beads):
+        with pytest.raises(ValueError, match='comes back after other residues'):
+            reader(str(atoms))
+    capsys.readouterr()
+    for writer, reader, other in ((cocomo2, opep8, 'COCOMO2'), (opep8, cocomo2, 'OPEP8')):
+        path = tmp_path/('beads_%s.pdb' % other)
+        writer.write_beads(str(path), names, chains, positions, 10.0)
+        assert open(path).readline().startswith('REMARK   1 openmm-lbm beads: %s, ' % other)
+        assert writer.read_beads(str(path))[0] == names and 'Warning' not in capsys.readouterr().err
+        read = reader.read_beads(str(path))
+        assert 'Warning: %s holds the beads of %s' % (path, other) in capsys.readouterr().err
+        assert read[0] == names and np.allclose(read[2], positions, rtol=0, atol=1e-4)
+    for module in (cocomo2, opep8):
+        with pytest.raises(ValueError, match='the same segment identifier'):
+            module.write_beads(str(tmp_path/'x.pdb'), ['GLY']*2, ['PROT1', 'PROT2'], np.zeros((2, 3)))
+        with pytest.raises(ValueError, match='at most 9999'):
+            module.write_beads(str(tmp_path/'x.pdb'), ['GLY']*10000, ['A']*10000, np.zeros((10000, 3)))
+
+
+def test_structure_options(tmp_path):
+    """--all-atom in the COCOMO2 scripts (beads at the alpha carbons) and --write-beads in diffusion.py; an all-atom
+    file given to --pdb stops the script with a pointer to --all-atom; a file of beads written by one model and read
+    by the other gives a warning."""
+    ubq = os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb')
+    def run(script, arguments):
+        return subprocess.run([sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference'] + arguments,
+                              cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    diffusion = ['--preset', 'smoke', '--box', '10', '--steps', '10', '--report', '10']
+    result = run('cocomo/diffusion.py', diffusion + ['--all-atom', ubq, '--write-beads', 'ubq.pdb'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '1ubq.pdb: 76 beads in 1 chain; folded domains none' in result.stdout
+    assert (tmp_path/'ubq.pdb').read_text().startswith('REMARK   1 openmm-lbm beads: COCOMO2, alpha carbons')
+    result = run('cocomo/diffusion.py', diffusion + ['--pdb', ubq])
+    assert result.returncode != 0 and 'more than one record' in result.stderr and '--all-atom' in result.stderr
+    result = run('opep/main.py', ['--pdb', 'ubq.pdb', '--box', '10', '--steps', '10', '--report', '10'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Warning: ubq.pdb holds the beads of COCOMO2' in result.stderr
+    result = run('cocomo/kick.py', ['--all-atom', ubq, '--nodes', '24', '--steps', '5', '--output', 'kick.txt'])
+    assert result.returncode == 0 and '1ubq.pdb: 76 beads' in result.stdout, result.stdout + result.stderr
+    result = run('cocomo/shear.py', ['--box', '10', '10', '--height', '12', '--steps', '10', '--report', '10',
+                                     '--all-atom', ubq, '--domain', '1', '72', '--surface',
+                                     os.path.join(EXAMPLES, 'cocomo', 'data', 'ubiquitin.surface')])
+    assert result.returncode == 0 and '1ubq.pdb: 76 beads in 1 chain(s); folded domains 1-72' in result.stdout, \
+        result.stdout + result.stderr
+
+
 RESTRAINT_RUNS = [
     # script, arguments, the word of the summary line
     ('cocomo/diffusion.py', ['--preset', 'smoke', '--box', '10', '--steps', '200', '--report', '100'], 'beads'),
