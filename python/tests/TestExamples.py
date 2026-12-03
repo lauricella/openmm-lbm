@@ -122,7 +122,7 @@ STENCIL_RUNS = [
     ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10', '--output',
                               'run'], '1000', 'run_motion.txt'),
     ('opep/main.py', ['--pdb', os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'), '--box', '9', '--steps', '5',
-                       '--report', '5'], '1000', None),
+                       '--report', '5'], '993.3', None),
 ]
 
 

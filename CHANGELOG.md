@@ -24,6 +24,9 @@ versions the API may still change.
   domains and, among them, those with a disordered type (GLY, ALA and PRO keep theirs): for ubiquitin, the four of
   the flexible tail 73-76, two with a disordered type. Tests of the presets and of the restart, with and without the
   fluid.
+- The default density of the fluid in `examples/opep/main.py` is 993.3 kg/m³, that of water at 310 K and 1 atm, the
+  temperature and viscosity of its defaults (it was 1000 kg/m³). This changes the runs with the defaults; with
+  `--density 1000` they are those of before. The COCOMO2 scripts keep their defaults.
 
 ## 0.6.7 (2026-12-01)
 

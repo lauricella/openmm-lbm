@@ -52,7 +52,8 @@ The output files are written in the current directory. Options common to the sim
   (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py`). With a
   stencil other than `NearestNode` the default prefix of `cocomo/diffusion.py` ends with its name in lower case, for
   example `sod1_lb_on_centered_threepoint`.
-- `--density RHO`: density of the fluid in kg/m³, in the same scripts (default 1000, 993 in `cocomo/kick.py`). At
+- `--density RHO`: density of the fluid in kg/m³, in the same scripts (default 1000, 993 in `cocomo/kick.py`, 993.3
+  in `opep/main.py`, water at 310 K). At
   the start these scripts print the lattice spacing, the time step, $`\tau`$, the density and the stencil that the
   plugin uses, in a line that starts with `Lattice:`.
 - `--temperature T`: temperature in K. Every simulation script has it, also those that run without noise by
@@ -508,8 +509,8 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   the `VerletIntegrator`; LBMForce is the thermostat. With `--no-lb` there is no fluid and the
   `LangevinMiddleIntegrator` runs at the same friction and temperature. It prints the energy of the bonds, of the
   elastic network and of the nonbonded terms before and after the minimization, then step, potential energy and
-  temperature every `--report` steps. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps (water at 310 K),
-  lattice spacing 0.5 nm, time step 10 fs, box 20 nm, 1000 steps.
+  temperature every `--report` steps. Defaults: 310 K, friction 10/ps, viscosity 0.696 nm²/ps and density
+  993.3 kg/m³ (water at 310 K and 1 atm), lattice spacing 0.5 nm, time step 10 fs, box 20 nm, 1000 steps.
 - **Parameter sets.** `--preset ubiquitin` runs ubiquitin, from the all-atom structure of the PDB entry 1UBQ
   (`opep/data/1ubq.pdb`), with the folded domain 1-72 and the flexible C-terminal tail 73-76, in a box of 20 nm for
   100 ns; `--preset smoke` runs it in a box of 10 nm for 2000 steps. Of the four residues of the tail, LEU 73 and

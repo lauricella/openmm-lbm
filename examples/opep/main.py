@@ -13,9 +13,9 @@ steps with the VerletIntegrator; LBMForce is the thermostat.  With --no-lb there
 LangevinMiddleIntegrator, at the same friction and temperature, moves the particles without hydrodynamic
 interactions.  It prints the energy of the chain bonds, of the elastic network and of the nonbonded terms before and
 after the minimization, then step, potential energy and temperature every --report steps.  Defaults: 310 K, friction
-10/ps, kinematic viscosity 0.696 nm^2/ps (water at 310 K), density 1000 kg/m^3 (--density), lattice spacing 0.5 nm,
-time step 10 fs, box 20 nm, nearest-node coupling (--stencil, docs/user_guide/interpolation.md), 1000 steps, a report
-every 100.  The lattice spacing, time step and relaxation time tau that the plugin uses are printed at the start.
+10/ps, kinematic viscosity 0.696 nm^2/ps and density 993.3 kg/m^3 (--density), those of water at 310 K and 1 atm,
+lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling (--stencil,
+docs/user_guide/interpolation.md), 1000 steps, a report every 100.  The lattice spacing, time step and relaxation time tau that the plugin uses are printed at the start.
 
 Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
   ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
@@ -96,7 +96,8 @@ def parse_arguments():
                         help='drag scheme of LBMForce (default Explicit)')
     parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
                         help='interpolation stencil of the coupling (default NearestNode)')
-    parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
+    parser.add_argument('--density', type=float, default=993.3,
+                        help='fluid density (kg/m^3, default 993.3, water at 310 K)')
     parser.add_argument('--fluid-fluctuations', action='store_true', help='fluctuating fluid')
     parser.add_argument('--dt', type=float, help='time step (ps, default 0.01)')
     parser.add_argument('--steps', type=int, help='steps after the minimization (default 1000)')
