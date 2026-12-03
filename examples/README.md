@@ -53,9 +53,21 @@ The output files are written in the current directory. Options common to the sim
   stencil other than `NearestNode` the default prefix of `cocomo/diffusion.py` ends with its name in lower case, for
   example `sod1_lb_on_centered_threepoint`.
 - `--density RHO`: density of the fluid in kg/m³, in the same scripts (default 1000, 993 in `cocomo/kick.py`, 993.3
-  in `opep/main.py`, water at 310 K). At
-  the start these scripts print the lattice spacing, the time step, $`\tau`$, the density and the stencil that the
-  plugin uses, in a line that starts with `Lattice:`.
+  in `opep/main.py`, water at 310 K). At the start these scripts print the lattice spacing, the time step,
+  $`\tau`$, the density and the stencil that the plugin uses, in a line that starts with `Lattice:`.
+- `--restrain I [I ...]`, `--restrain-file FILE`, `--restrain-k K`: in the same scripts, hold the particles `I`,
+  numbered from 1 in the whole structure, near their starting positions (the structure centred in the box) with a
+  harmonic restraint $`k d^2/2`$, where $`d`$ is the distance from the anchor in the periodic box (`periodicdistance`,
+  so that a particle that crosses a face of the box is pulled back through it) and $`k`$ is `--restrain-k` in
+  kJ/mol/nm² (default 1000: about 0.05 nm along each axis at 310 K). `--restrain-file` adds the numbers written in a
+  file, separated by spaces or new lines (`#` starts a comment), for many particles, for example those that tie a
+  protein or a condensate to a membrane. A number outside the structure or given twice is an error. The restrained
+  particles stay coupled to the fluid
+  ([Particles held in place](../docs/user_guide/api_reference.md#particles-held-in-place)), and the scripts print a
+  line that starts with `Restraints:`. With `--restart` give the same options: the anchors come again from the
+  structure and the box. The functions are `restrained_particles()` and `restraint_force()` of `cocomo2.py` and
+  `opep8.py`; in `opep/main.py` the restraints are in force group 4, apart from the energies of the model printed
+  around the minimization.
 - `--temperature T`: temperature in K. Every simulation script has it, also those that run without noise by
   default. At $`T = 0`$ there is nothing stochastic, no random force on the particles and no thermal fluctuations of
   the fluid, but the drag stays: particles and fluid exchange momentum without a thermostat (the same as the coupling
@@ -404,7 +416,9 @@ short-range potential with cation-pi and pi-pi terms, Debye-Hueckel electrostati
 nonbonded terms by the solvent exposure. The text at the top of the file gives every term and
 parameter. `read_beads()`, `exposure()`, `elastic_network()` and `create_system()` can be used for other
 proteins, and `chain_ranges()`, `read_domains()`, `read_surfaces()` and `folded_domains()` for structures with
-several chains ([several proteins in one structure](#several-proteins-in-one-structure)).
+several chains ([several proteins in one structure](#several-proteins-in-one-structure)). `restrained_particles()`
+and `restraint_force()` give the restraints of `--restrain` (see [running an example](#running-an-example)), which
+are not part of the model; `create_system()` adds them when it is given particles to hold.
 
 The surface file given to `exposure()` holds, for each residue, its solvent accessible surface area in nm²,
 computed from the all-atom structure of the protein with atomic radii, as in COCOMO2: the reference surfaces
@@ -474,8 +488,8 @@ The OPEP8 coarse-grained model of proteins, with one particle per residue, and a
 fluid. The folded domains follow OPEPv7 (S. Timr, S. Melchionna, P. Derreumaux, F. Sterpone, J. Phys. Chem. B 127,
 3616 (2023)); OPEP8 adds the disordered regions, with their own types of residue. `opep8.py` holds the model: the
 text at the top of the file gives every term and parameter, and the parameters are in the file. It stands alone: the
-functions that read the structure and the domains are the same as in `cocomo2.py`, copied into it. `main.py` runs
-the model in the fluid.
+functions that read the structure and the domains, and those of the restraints, are the same as in `cocomo2.py`,
+copied into it. `main.py` runs the model in the fluid.
 
 ```bash
 python $EX/opep/main.py --all-atom protein.pdb --domains protein.domains --write-beads protein_opep.pdb

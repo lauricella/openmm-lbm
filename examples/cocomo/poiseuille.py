@@ -73,6 +73,8 @@ Options (python poiseuille.py --help lists them with their defaults):
               --domains FILE and --enm-domains FILE (the domains of every chain, one line per chain,
               "FIRST LAST, FIRST LAST" counted from 1 inside the chain or "-" for none): see shear.py --help and
               examples/README.md (Folded domains in the scripts)
+  restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
+              near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
   fluid       --viscosity (nm^2/ps, default 0.893, water at 298 K), --temperature (K, default 298; 0 = no noise),
               --no-fluid-fluctuations (a fluid without thermal fluctuations), --spacing (nm, default 0.5),
               --dt (ps, default 0.01)
@@ -246,7 +248,11 @@ def main():
     if positions[:, 2].min() < walls[0] + dx or positions[:, 2].max() > walls[1] - dx:
         sys.exit('--position %g puts the protein against a wall: the channel is %g nm wide and the structure spans '
                  '%.1f nm along z' % (args.position, width, np.ptp(positions[:, 2])))
-    system = cocomo2.create_system(names, chains, float(box.min()), xi, pairs)
+    restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
+    system = cocomo2.create_system(names, chains, float(box.min()), xi, pairs, restrained=restrained,
+                                   positions=positions, restraint_k=args.restrain_k)
+    if restrained:
+        print(cocomo2.restraint_summary(restrained, args.restrain_k))
     system.setDefaultPeriodicBoxVectors(mm.Vec3(box[0], 0, 0), mm.Vec3(0, box[1], 0), mm.Vec3(0, 0, box[2]))
     masses = np.array([system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())])
     weights = masses/masses.sum()

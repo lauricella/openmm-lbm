@@ -286,9 +286,11 @@ def test_diffusion_domain(tmp_path, options, ranges):
     assert int(re.search(r'(\d+) elastic bonds', result.stdout).group(1)) == expected
 
 
-@pytest.mark.parametrize('fluctuations', [False, True], ids=['still fluid', 'fluctuating fluid'])
-def test_diffusion_restart(tmp_path, fluctuations):
-    """A run split in two with --checkpoint and --restart gives the same output as an uninterrupted run."""
+@pytest.mark.parametrize('fluctuations,restraints', [(False, False), (True, False), (False, True)],
+                         ids=['still fluid', 'fluctuating fluid', 'restraints'])
+def test_diffusion_restart(tmp_path, fluctuations, restraints):
+    """A run split in two with --checkpoint and --restart gives the same output as an uninterrupted run, also with
+    restraints, whose anchors the restart takes again from the structure."""
     script = os.path.join(EXAMPLES, 'cocomo', 'diffusion.py')
     common = [sys.executable, script, '--platform', 'Reference', '--preset', 'smoke', '--box', '10', '--checkpoint', '20']
     suffixes = ['_com.txt', '_temperature.txt']
@@ -297,6 +299,8 @@ def test_diffusion_restart(tmp_path, fluctuations):
         suffixes.append('_fluid_temperature.txt')
     else:
         common += ['--report', '10']
+    if restraints:
+        common += ['--restrain', '1', '50', '110']
     def run(arguments):
         result = subprocess.run(common + arguments, cwd=tmp_path, capture_output=True, text=True, timeout=600)
         assert result.returncode == 0, result.stdout + result.stderr
@@ -308,10 +312,11 @@ def test_diffusion_restart(tmp_path, fluctuations):
     assert (tmp_path/'split_20.dcd').exists()
 
 
-@pytest.mark.parametrize('variant', ['lb', 'fluctuations', 'no-lb'])
+@pytest.mark.parametrize('variant', ['lb', 'fluctuations', 'no-lb', 'restraints'])
 def test_opep_main_restart(tmp_path, variant):
     """opep/main.py: a run split in two with --checkpoint and --restart gives the same output as an uninterrupted run,
-    with the fluid, with a fluctuating fluid and with Langevin dynamics; the default files and prefix."""
+    with the fluid, with a fluctuating fluid, with Langevin dynamics and with restraints, whose anchors the restart
+    takes again from the structure; the default files and prefix."""
     script = os.path.join(EXAMPLES, 'opep', 'main.py')
     common = [sys.executable, script, '--platform', 'Reference', '--preset', 'smoke', '--checkpoint', '20']
     suffixes = ['_com.txt', '_temperature.txt']
@@ -320,6 +325,8 @@ def test_opep_main_restart(tmp_path, variant):
         suffixes.append('_fluid_temperature.txt')
     elif variant == 'no-lb':
         common += ['--report', '10', '--no-lb']
+    elif variant == 'restraints':
+        common += ['--report', '10', '--restrain', '1', '40', '76']
     else:
         common += ['--report', '10']
     def run(arguments):
@@ -333,7 +340,8 @@ def test_opep_main_restart(tmp_path, variant):
         assert (tmp_path/('whole' + suffix)).read_text() == (tmp_path/('split' + suffix)).read_text()
     assert (tmp_path/'split_20.dcd').exists()
     default = run(['--steps', '20'])                     # the checkpoint at step 20 too
-    prefix = {'lb': 'smoke_lb_on', 'fluctuations': 'smoke_lb_on_centered_fluct', 'no-lb': 'smoke_lb_off'}[variant]
+    prefix = {'lb': 'smoke_lb_on', 'fluctuations': 'smoke_lb_on_centered_fluct', 'no-lb': 'smoke_lb_off',
+              'restraints': 'smoke_lb_on'}[variant]
     assert 'Files written with prefix %s' % prefix in default
     files = ['.dcd', '.log', '_temperature.txt', '_com.txt', '_final.xml', '.chk']
     if variant != 'no-lb':
@@ -736,6 +744,108 @@ def test_opep8_structure_functions(tmp_path):
     result = subprocess.run([sys.executable, os.path.join(EXAMPLES, 'opep', 'opep8.py')], capture_output=True,
                             text=True, timeout=60)
     assert result.returncode != 0 and 'main.py' in result.stderr
+
+
+def test_restraints(tmp_path):
+    """The restraints of cocomo2.py and opep8.py, the same functions copied: the particles to restrain, from numbers
+    and from a file, and the same errors; no energy at the anchor; a particle that has crossed a face of the box is
+    pulled back to its anchor through that face (periodicdistance), with energy k d^2/2 and force k d; the restraints
+    are the last force of the System, in group RESTRAINT_GROUP for OPEP8, and there are none without particles."""
+    import numpy as np
+    import openmm as mm
+    import openmm.unit as unit
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import cocomo2
+    opep8 = _opep8()
+    numbers = tmp_path/'restrain.txt'
+    numbers.write_text('5   # a comment\n\n7\n')
+    bad = tmp_path/'bad.txt'
+    bad.write_text('1 x\n')
+    for module in (cocomo2, opep8):
+        assert module.restrained_particles([3, 1], str(numbers), 10) == [0, 2, 4, 6]
+        assert module.restrained_particles([], None, 10) == []
+    for arguments in (([1, 2, 1], None, 10), ([0, 11], None, 10), ([5], str(numbers), 10), ([], str(bad), 10)):
+        messages = []
+        for module in (cocomo2, opep8):
+            with pytest.raises(ValueError) as error:
+                module.restrained_particles(*arguments)
+            messages.append(str(error.value))
+        assert messages[0] == messages[1]
+    box, k, d = 5.0, 2000.0, 0.03
+    anchors = np.array([[0.02, 2.5, 2.5], [2.5, 2.5, 2.5]])
+    for module in (cocomo2, opep8):
+        system = mm.System()
+        system.setDefaultPeriodicBoxVectors(mm.Vec3(box, 0, 0), mm.Vec3(0, box, 0), mm.Vec3(0, 0, box))
+        system.addParticle(100.0)
+        system.addParticle(100.0)
+        system.addForce(module.restraint_force([0], anchors, k))
+        context = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName('Reference'))
+        context.setPositions(anchors)
+        assert context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole) == 0
+        context.setPositions([[box + 0.02 - d, 2.5, 2.5], [2.5, 2.5, 2.5]])   # d below the anchor, across x = 0
+        state = context.getState(getEnergy=True, getForces=True)
+        energy = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+        forces = state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole/unit.nanometer)
+        assert abs(energy - 0.5*k*d**2) < 1e-9
+        assert np.allclose(forces, [[k*d, 0, 0], [0, 0, 0]], rtol=0, atol=1e-8)
+        with pytest.raises(ValueError):
+            module.restraint_force([0], anchors, 0.0)
+    positions = np.array([[2.0, 2.0, 2.0], [2.38, 2.0, 2.0], [2.76, 2.0, 2.0]])
+    system = opep8.create_system(['GLY', 'ALA', 'DLYS'], box, [(0, 1), (1, 2)], restrained=[1], positions=positions)
+    last = system.getForce(system.getNumForces() - 1)
+    assert isinstance(last, mm.CustomExternalForce) and last.getForceGroup() == opep8.RESTRAINT_GROUP == 4
+    assert [force.getForceGroup() for force in system.getForces()] == [0, 1, 2, 4]
+    system = cocomo2.create_system(['GLY', 'ALA', 'LYS'], ['A']*3, box, restrained=[1], positions=positions)
+    assert isinstance(system.getForce(system.getNumForces() - 1), mm.CustomExternalForce)
+    for system in (opep8.create_system(['GLY', 'ALA', 'DLYS'], box, [(0, 1), (1, 2)]),
+                   cocomo2.create_system(['GLY', 'ALA', 'LYS'], ['A']*3, box)):
+        assert not any(isinstance(force, mm.CustomExternalForce) for force in system.getForces())
+
+
+RESTRAINT_RUNS = [
+    # script, arguments, the word of the summary line
+    ('cocomo/diffusion.py', ['--preset', 'smoke', '--box', '10', '--steps', '200', '--report', '100'], 'beads'),
+    ('cocomo/kick.py', ['--preset', 'peptide', '--nodes', '24', '--steps', '5', '--output', 'run.txt'], 'beads'),
+    ('cocomo/shear.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10'], 'beads'),
+    ('cocomo/poiseuille.py', ['--box', '10', '10', '--height', '12', '--steps', '20', '--report', '10'], 'beads'),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '200', '--report', '100', '--drag', 'Centered'], 'particles'),
+]
+
+
+@pytest.mark.parametrize('script,arguments,word', RESTRAINT_RUNS, ids=[run[0] for run in RESTRAINT_RUNS])
+def test_restraint_options(tmp_path, script, arguments, word):
+    """--restrain, --restrain-file and --restrain-k in the four COCOMO2 scripts and in opep/main.py: the summary line,
+    an error for a particle outside the structure; with diffusion.py and opep/main.py (centred drag, the LBMForce last)
+    a stiff restraint keeps the particles within 0.05 nm of their anchors, the starting positions of the structure
+    centred in the box, through the minimization and 200 steps (sqrt(kB T/k) = 0.005 nm along each axis); wrong
+    anchors would pull them away."""
+    import numpy as np
+    import openmm as mm
+    path = os.path.join(EXAMPLES, script)
+    (tmp_path/'more.txt').write_text('# from a file\n5\n')
+    def run(extra):
+        return subprocess.run([sys.executable, path, '--platform', 'Reference'] + arguments + extra, cwd=tmp_path,
+                              capture_output=True, text=True, timeout=600)
+    result = run(['--restrain', '2', '1', '--restrain-file', 'more.txt', '--restrain-k', '1e5'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Restraints: 3 %s (1 2 5) held at their starting positions, k 100000 kJ/mol/nm^2' % word in result.stdout
+    result = run(['--restrain', '1', '100000'])
+    assert result.returncode != 0 and 'outside the structure' in result.stderr
+    if script == 'cocomo/diffusion.py':
+        sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+        import cocomo2
+        anchors = cocomo2.centred(cocomo2.read_beads(os.path.join(EXAMPLES, 'cocomo', 'data', 'sod1.pdb'))[2], 10.0)
+        final = tmp_path/'smoke_lb_on_final.xml'
+    elif script == 'opep/main.py':
+        opep8 = _opep8()
+        anchors = opep8.centred(opep8.side_chain_beads(os.path.join(EXAMPLES, 'opep', 'data', '1ubq.pdb'))[2], 10.0)
+        final = tmp_path/'smoke_lb_on_centered_final.xml'
+    else:
+        return
+    positions = mm.XmlSerializer.deserialize(final.read_text()).getPositions(asNumpy=True)._value
+    shift = positions[[0, 1, 4]] - anchors[[0, 1, 4]]
+    shift -= 10.0*np.round(shift/10.0)
+    assert np.all(np.linalg.norm(shift, axis=1) < 0.05), shift
 
 
 def test_opep8_topology(tmp_path):

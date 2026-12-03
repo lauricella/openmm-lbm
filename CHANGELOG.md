@@ -27,6 +27,15 @@ versions the API may still change.
 - The default density of the fluid in `examples/opep/main.py` is 993.3 kg/m³, that of water at 310 K and 1 atm, the
   temperature and viscosity of its defaults (it was 1000 kg/m³). This changes the runs with the defaults; with
   `--density 1000` they are those of before. The COCOMO2 scripts keep their defaults.
+- Harmonic restraints in the COCOMO2 and OPEP8 scripts (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`,
+  `cocomo/poiseuille.py`, `opep/main.py`): `--restrain I [I ...]` and `--restrain-file FILE` hold particles,
+  numbered from 1 in the whole structure, near their starting positions, with the constant `--restrain-k` (default
+  1000 kJ/mol/nm²) on the distance in the periodic box. The anchors are the starting positions of the structure
+  centred in the box, and a restart takes them again from the structure. New functions `restrained_particles()`,
+  `restraint_force()` and `restraint_summary()` in `cocomo2.py` and `opep8.py` (the same code, copied), and the
+  arguments `restrained`, `positions` and `restraint_k` of their `create_system()`. Without these options the runs
+  are those of before, file by file. Tests of the functions (energy and force across a face of the box, errors), of
+  the options in the five scripts, and of the restart with restraints.
 
 ## 0.6.7 (2026-12-01)
 

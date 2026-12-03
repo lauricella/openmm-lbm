@@ -15,7 +15,8 @@ interactions.  It prints the energy of the chain bonds, of the elastic network a
 after the minimization, then step, potential energy and temperature every --report steps.  Defaults: 310 K, friction
 10/ps, kinematic viscosity 0.696 nm^2/ps and density 993.3 kg/m^3 (--density), those of water at 310 K and 1 atm,
 lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling (--stencil,
-docs/user_guide/interpolation.md), 1000 steps, a report every 100.  The lattice spacing, time step and relaxation time tau that the plugin uses are printed at the start.
+docs/user_guide/interpolation.md), 1000 steps, a report every 100.  The lattice spacing, time step and relaxation
+time tau that the plugin uses are printed at the start.
 
 Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
   ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
@@ -24,6 +25,14 @@ Parameter sets (--preset), which give the structure, its folded domain and the p
   smoke      the same protein in a box of 10 nm for 2000 steps, a report every 100: a quick check
 Options given on the command line take the place of those of the preset; with --pdb or --all-atom the preset gives
 only the parameters of the run, not its structure or domain.
+
+Restraints, as in the COCOMO2 scripts.  --restrain I [I ...] holds the particles I (numbered from 1 in the whole
+structure) near their starting positions, those of the structure centred in the box, with harmonic springs of
+constant --restrain-k (kJ/mol/nm^2, default 1000: about 0.05 nm along each axis at 310 K) on the distance in the
+periodic box (opep8.restraint_force()); --restrain-file FILE adds the numbers written in a file (separated by spaces
+or new lines, "#" starts a comment), for many particles.  A restrained particle stays coupled to the fluid.  The
+restraints are not among the energies printed around the minimization (force group 4).  A restart takes the anchors
+again from the structure and the box: give it the same options.
 
 Files written, with the prefix given by --output (default <preset>_lb_on, or opep8_lb_on without a preset; then
 _centered with --drag Centered, _fluct with --fluid-fluctuations, _<stencil> in lower case with a stencil other than
@@ -86,6 +95,12 @@ def parse_arguments():
     domains.add_argument('--domains', metavar='FILE',
                          help='folded domains of every chain, one line per chain (opep8.read_domains())')
     parser.add_argument('--write-beads', metavar='PDB', help='write the particles, centred in the box, to this file')
+    parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
+                        help='particles held near their starting positions by harmonic restraints, numbered from 1 '
+                        'in the whole structure (see above)')
+    parser.add_argument('--restrain-file', metavar='FILE', help='file with more numbers of particles to restrain')
+    parser.add_argument('--restrain-k', type=float, default=opep8.RESTRAINT_K,
+                        help='force constant of the restraints (kJ/mol/nm^2, default %g)' % opep8.RESTRAINT_K)
     parser.add_argument('--no-lb', action='store_true', help='no fluid: LangevinMiddleIntegrator')
     parser.add_argument('--box', type=float, help='side of the cubic box (nm, default 20)')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
@@ -240,7 +255,9 @@ def main():
     types = opep8.residue_types(names, domains)
     bonds = opep8.chain_bonds(chains, domains)
     pairs = opep8.elastic_network(positions, domains)
-    system = opep8.create_system(types, args.box, bonds, pairs)
+    restrained = opep8.restrained_particles(args.restrain, args.restrain_file, len(types))
+    system = opep8.create_system(types, args.box, bonds, pairs, restrained=restrained, positions=positions,
+                                 restraint_k=args.restrain_k)
     masses = [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
     ranges = opep8.chain_ranges(chains)
 
@@ -286,6 +303,8 @@ def main():
     print('%s: %d particles in %d chain%s; folded domains %s; %d residues outside them, %d with a disordered type' % (
         args.all_atom or args.pdb, len(types), len(ranges), '' if len(ranges) == 1 else 's', describe(domains),
         len(types) - len(folded), disordered))
+    if restrained:
+        print(opep8.restraint_summary(restrained, args.restrain_k))
     print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %s' % (
         len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box,
         'no fluid (Langevin)' if args.no_lb else '%d^3 nodes' % nodes))

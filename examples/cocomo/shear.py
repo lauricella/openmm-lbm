@@ -98,6 +98,8 @@ Options (python shear.py --help lists them with their defaults):
               1 108 of SOD1), or --domains FILE and --enm-domains FILE (the domains of every chain, one line per
               chain; see above); the rules, the same in the four COCOMO2 scripts, are in examples/README.md
               (Folded domains in the scripts)
+  restraints  --restrain I [I ...] and --restrain-file FILE (beads numbered from 1 in the whole structure, held
+              near their starting positions), --restrain-k (kJ/mol/nm^2, default 1000): see diffusion.py --help
   run         --steps (default 1000000, 10 ns), --seed, --platform CUDA|OpenCL|HIP|Reference (default the fastest
               available), --precision single|mixed|double (default mixed)
   output      --output PREFIX (default shear), --report N (steps between reports, default 1000: 10 ps),
@@ -210,7 +212,8 @@ def parse_arguments():
 
 
 def add_structure_arguments(parser):
-    """The options of the structure: the PDB file, the surface of the residues and the folded domains."""
+    """The options of the structure: the PDB file, the surface of the residues, the folded domains and the
+    restraints."""
     parser.add_argument('--pdb', help='coarse-grained structure, one bead per residue (default data/sod1.pdb)')
     parser.add_argument('--surface', nargs='+', metavar='FILE',
                         help='solvent accessible surface of each residue in nm^2: one file, or one per chain in the '
@@ -227,6 +230,12 @@ def add_structure_arguments(parser):
     parser.add_argument('--enm-domains', metavar='FILE',
                         help='domains of the elastic network of every chain, in the format of --domains, when they '
                         'differ from it; instead of --enm-domain')
+    parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
+                        help='beads held near their starting positions by harmonic restraints, numbered from 1 in '
+                        'the whole structure (as in diffusion.py)')
+    parser.add_argument('--restrain-file', metavar='FILE', help='file with more numbers of beads to restrain')
+    parser.add_argument('--restrain-k', type=float, default=cocomo2.RESTRAINT_K,
+                        help='force constant of the restraints (kJ/mol/nm^2, default %g)' % cocomo2.RESTRAINT_K)
 
 
 def check_structure_arguments(parser, args):
@@ -440,7 +449,11 @@ def main():
     # box, since the plates are at -dx and n_z dx.
     positions = cocomo2.centred(positions, box)
     positions[:, 2] += 0.5*(nodes[2] - 1)*dx - 0.5*box[2]
-    system = cocomo2.create_system(names, chains, float(box.min()), xi, pairs)
+    restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
+    system = cocomo2.create_system(names, chains, float(box.min()), xi, pairs, restrained=restrained,
+                                   positions=positions, restraint_k=args.restrain_k)
+    if restrained:
+        print(cocomo2.restraint_summary(restrained, args.restrain_k))
     system.setDefaultPeriodicBoxVectors(mm.Vec3(box[0], 0, 0), mm.Vec3(0, box[1], 0), mm.Vec3(0, 0, box[2]))
     masses = np.array([system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())])
     weights = masses/masses.sum()

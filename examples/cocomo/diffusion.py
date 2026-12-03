@@ -56,6 +56,13 @@ examples/README.md (Folded domains in the scripts).
 place of the file of a chain without folded domain.  With more than
 one chain the script also writes the centre of mass of every chain (<prefix>_com_<k>.txt below).
 
+Restraints, the same in the four COCOMO2 scripts and in ../opep/main.py.  --restrain I [I ...] holds the beads I
+(numbered from 1 in the whole structure) near their starting positions, those of the structure centred in the box,
+with harmonic springs of constant --restrain-k (kJ/mol/nm^2, default 1000: about 0.05 nm along each axis at 310 K)
+on the distance in the periodic box (cocomo2.restraint_force()); --restrain-file FILE adds the numbers written in a
+file (separated by spaces or new lines, "#" starts a comment), for many beads.  A restrained bead stays coupled to
+the fluid.  A restart takes the anchors again from the structure and the box: give it the same options.
+
 The protocol: velocities at T, energy minimization, new velocities at
 T, production.  Files written, with the prefix given by --output (default <preset>_lb_on, <preset>_lb_on_centered with
 --drag Centered, <preset>_lb_on_fluct with --fluid-fluctuations, then _<stencil> in lower case with a stencil other
@@ -146,6 +153,12 @@ def parse_arguments():
     parser.add_argument('--enm-domains', metavar='FILE',
                         help='domains of the elastic network of every chain, in the format of --domains, when they '
                         'differ from --domains; instead of --enm-domain')
+    parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
+                        help='beads held near their starting positions by harmonic restraints, numbered from 1 in '
+                        'the whole structure (see above)')
+    parser.add_argument('--restrain-file', metavar='FILE', help='file with more numbers of beads to restrain')
+    parser.add_argument('--restrain-k', type=float, default=cocomo2.RESTRAINT_K,
+                        help='force constant of the restraints (kJ/mol/nm^2, default %g)' % cocomo2.RESTRAINT_K)
     parser.add_argument('--platform', help='OpenMM platform (default: CUDA, then OpenCL, then Reference)')
     parser.add_argument('--precision', default='mixed', help='precision on CUDA, OpenCL and HIP (default mixed)')
     parser.add_argument('--output', help='prefix of the output files (default <preset>_lb_on, <preset>_lb_on_centered '
@@ -297,7 +310,9 @@ def main():
         raise ValueError('folded domains need the surface of every residue (--surface)')
     xi = cocomo2.exposure(names, cocomo2.read_surfaces(args.surface, chains), exposed) if exposed else None
     pairs = cocomo2.elastic_network(positions, network)
-    system = cocomo2.create_system(names, chains, args.box, xi, pairs)
+    restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
+    system = cocomo2.create_system(names, chains, args.box, xi, pairs, restrained=restrained, positions=positions,
+                                   restraint_k=args.restrain_k)
     masses = [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
 
     if args.no_lb:
@@ -337,6 +352,8 @@ def main():
 
     print('Structure %s: %d beads in %d chain%s; folded domains %s; elastic network %s' % (
         args.pdb, len(names), len(ranges), '' if len(ranges) == 1 else 's', describe(exposed), describe(network)))
+    if restrained:
+        print(cocomo2.restraint_summary(restrained, args.restrain_k))
     print('Platform %s; %d beads, %d elastic bonds, box %g nm, %s' % (
         platform.getName(), len(names), len(pairs), args.box,
         'no fluid (Langevin)' if args.no_lb else '%d^3 lattice nodes' % round(args.box/args.spacing)))

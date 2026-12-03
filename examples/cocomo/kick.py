@@ -45,6 +45,9 @@ chain, or "-" for a chain without folded domain.  Every chain needs its own iden
 network joins only beads of the same domain, never two chains (diffusion.py --help and cocomo2.read_domains() give
 the details; the defaults and the rules of the domain options are in examples/README.md, Folded domains in the
 scripts).  Every bead of every chain receives the kick, and the output is that of all the beads together.
+
+--restrain I [I ...], --restrain-file FILE and --restrain-k hold some beads near their starting positions with
+harmonic restraints, as in diffusion.py (see its --help); those beads receive the kick too.
 """
 
 import argparse
@@ -96,6 +99,12 @@ def parse_arguments():
                         '--domain')
     parser.add_argument('--enm-domains', metavar='FILE',
                         help='domains of the elastic network of every chain, when they differ from --domains')
+    parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
+                        help='beads held near their starting positions by harmonic restraints, numbered from 1 in '
+                        'the whole structure (as in diffusion.py)')
+    parser.add_argument('--restrain-file', metavar='FILE', help='file with more numbers of beads to restrain')
+    parser.add_argument('--restrain-k', type=float, default=cocomo2.RESTRAINT_K,
+                        help='force constant of the restraints (kJ/mol/nm^2, default %g)' % cocomo2.RESTRAINT_K)
     parser.add_argument('--temperature', type=float, default=0.0,
                         help='temperature in K (default 0: no random force, drag only)')
     parser.add_argument('--fluid-fluctuations', action='store_true',
@@ -173,7 +182,9 @@ def main():
     if exposed:
         xi = cocomo2.exposure(names, cocomo2.read_surfaces(args.surface, chains), exposed, args.lam)
     pairs = cocomo2.elastic_network(positions, network)
-    system = cocomo2.create_system(names, chains, box, xi, pairs)
+    restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
+    system = cocomo2.create_system(names, chains, box, xi, pairs, restrained=restrained, positions=positions,
+                                   restraint_k=args.restrain_k)
     masses = np.array([system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())])
     weights = masses/masses.sum()
 
@@ -215,6 +226,8 @@ def main():
                 masses.sum(), len(pairs), box))
             print('Folded domains %s; elastic network %s' % (
                 ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
+            if restrained:
+                print(cocomo2.restraint_summary(restrained, args.restrain_k))
             if args.no_lb:
                 fluid = 'no fluid (Langevin)'
             else:

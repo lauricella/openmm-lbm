@@ -51,6 +51,11 @@ identifier, and the folded domains of every chain come from a file with one line
 elastic network joins only particles of the same domain, and the chain bonds only consecutive particles of the same
 chain.
 
+Restraints.  Some particles can be held near their starting positions by harmonic springs, for example those that
+tie a protein to a membrane (docs/user_guide/api_reference.md, "Particles held in place").  They are not part of the
+model: restrained_particles() reads the particles to hold, restraint_force() builds the springs, and create_system()
+adds them when it is given particles to hold.
+
 The driver that runs the model in a lattice Boltzmann fluid is main.py, in this directory.
 """
 
@@ -69,6 +74,8 @@ BOND_LENGTH, BOND_K = 0.38, 1000.0              # nm, kJ/mol/nm^2
 ENM_K, ENM_CUTOFF = 5.0*KCAL*100, 0.8           # kJ/mol/nm^2 (5 kcal/mol/A^2), nm
 CUTOFF, SWITCH = 1.0, 0.9                       # nm
 A0 = 0.6563701
+RESTRAINT_K = 1000.0                            # kJ/mol/nm^2, the restraints (not part of the model)
+RESTRAINT_GROUP = 4                             # force group of the restraints; main.py puts the LBMForce in 3
 
 # Masses of the parameter set, in kcal/mol fs^2/A^2 (MASS_UNIT); a disordered type has the mass of its amino acid.
 MASSES = {
@@ -536,6 +543,56 @@ def centred(positions, box):
     return positions - positions.mean(axis=0) + 0.5*box
 
 
+# Restraints, not part of the model: the same functions as in cocomo2.py, copied as those above (the test checks
+# them too).  create_system() puts the restraints in force group RESTRAINT_GROUP.
+
+
+def restrained_particles(numbers=(), path=None, count=0):
+    """The particles to restrain, counted from 0 and sorted, from their numbers counted from 1 in the whole
+    structure of count particles: those of numbers and those of the file path (numbers separated by spaces or new
+    lines; text after "#" is a comment).  A number outside 1..count, or given twice, is an error."""
+    numbers = list(numbers)
+    if path:
+        with open(path) as lines:
+            for k, line in enumerate(lines):
+                for word in line.split('#')[0].split():
+                    try:
+                        numbers.append(int(word))
+                    except ValueError:
+                        raise ValueError('%s, line %d: %r is not a particle number' % (path, k + 1, word)) from None
+    repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+    if repeated:
+        raise ValueError('particles restrained more than once: %s' % ' '.join(map(str, repeated)))
+    outside = sorted(n for n in numbers if not 1 <= n <= count)
+    if outside:
+        raise ValueError('particles to restrain outside the structure of %d particles (numbered from 1): %s'
+                         % (count, ' '.join(map(str, outside))))
+    return sorted(n - 1 for n in numbers)
+
+
+def restraint_force(indices, positions, k=RESTRAINT_K):
+    """Harmonic restraints that hold the particles of indices (counted from 0) near their anchors, their rows of
+    positions (nm): energy k d^2/2, with k in kJ/mol/nm^2 and d the distance from the anchor in the periodic box
+    (periodicdistance), so that a particle that crosses a face of the box is pulled back to its anchor and not to
+    the image on the other side.  At temperature T a particle stays about sqrt(kB T/k) from its anchor along each
+    axis: 0.051 nm at 310 K with the default k."""
+    if not k > 0:
+        raise ValueError('the force constant of the restraints must be positive')
+    force = mm.CustomExternalForce('0.5*k*periodicdistance(x, y, z, x0, y0, z0)^2')
+    for name in ('k', 'x0', 'y0', 'z0'):
+        force.addPerParticleParameter(name)
+    for i in indices:
+        force.addParticle(int(i), [float(k)] + [float(c) for c in positions[i]])
+    return force
+
+
+def restraint_summary(restrained, k):
+    """One line on the restraints: the number of particles, the numbers (from 1) of the first ten, and k."""
+    numbers = ' '.join(str(i + 1) for i in restrained[:10]) + (' ...' if len(restrained) > 10 else '')
+    return 'Restraints: %d particle%s (%s) held at their starting positions, k %g kJ/mol/nm^2' % (
+        len(restrained), '' if len(restrained) == 1 else 's', numbers, k)
+
+
 def side_chain_beads(path):
     """Read an all-atom PDB file and place one particle per residue: at the geometric centre of the heavy atoms of
     the side chain (all but N, CA, C, O and OXT), or at the alpha carbon for GLY, ALA and PRO.
@@ -667,11 +724,14 @@ def nonbonded_force(types, cutoff=CUTOFF, switch=SWITCH):
     return force
 
 
-def create_system(types, box, bonds=(), enm_pairs=(), cutoff=CUTOFF, switch=SWITCH):
+def create_system(types, box, bonds=(), enm_pairs=(), cutoff=CUTOFF, switch=SWITCH, restrained=(), positions=None,
+                  restraint_k=RESTRAINT_K):
     """An OpenMM System with the OPEP8 model, in a cubic periodic box of side box (nm).
 
     types come from residue_types(), bonds from chain_bonds(), enm_pairs from elastic_network().  The forces are in
-    groups 0 (chain bonds), 1 (elastic network) and 2 (nonbonded terms, nonbonded_force()).
+    groups 0 (chain bonds), 1 (elastic network) and 2 (nonbonded terms, nonbonded_force()).  With restrained, from
+    restrained_particles(), the restraints of restraint_force() hold those particles at their rows of positions (nm),
+    with the constant restraint_k, in group RESTRAINT_GROUP.
     """
     unknown = sorted(set(types) - set(TYPES))
     if unknown:
@@ -695,6 +755,10 @@ def create_system(types, box, bonds=(), enm_pairs=(), cutoff=CUTOFF, switch=SWIT
     for group, force in enumerate((chain, network, nonbonded)):
         force.setForceGroup(group)
         system.addForce(force)
+    if len(restrained):
+        restraints = restraint_force(restrained, positions, restraint_k)
+        restraints.setForceGroup(RESTRAINT_GROUP)
+        system.addForce(restraints)
     return system
 
 

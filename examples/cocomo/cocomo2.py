@@ -54,6 +54,11 @@ network joins only beads of the same domain, so it never joins two chains, nor t
 each folded structure on its own.  Springs between chains (a complex) are not part of the model here; they would
 be extra forces added to the System.  read_surfaces() reads the surface of every residue from one file, or from
 one file per chain ("-" for a chain without folded domain).
+
+Restraints.  Some beads can be held near their starting positions by harmonic springs, for example those that tie
+a protein to a membrane (docs/user_guide/api_reference.md, "Particles held in place").  They are not part of the
+model: restrained_particles() reads the beads to hold, restraint_force() builds the springs, and create_system()
+adds them when it is given beads to hold.
 """
 
 import math
@@ -97,6 +102,7 @@ ENM_K, ENM_CUTOFF = 500.0, 0.9                  # kJ/mol/nm^2, nm
 KAPPA = 1.0                                     # nm
 CUTOFF = 3.0                                    # nm
 LAMBDA = 0.7
+RESTRAINT_K = 1000.0                            # kJ/mol/nm^2, the restraints (not part of the model)
 
 
 def read_beads(path):
@@ -271,11 +277,59 @@ def _pair_force(expression, names, xi, epsilon, cutoff, bonds):
     return force
 
 
-def create_system(names, chains, box, xi=None, enm_pairs=(), cutoff=CUTOFF):
+def restrained_particles(numbers=(), path=None, count=0):
+    """The particles to restrain, counted from 0 and sorted, from their numbers counted from 1 in the whole
+    structure of count particles: those of numbers and those of the file path (numbers separated by spaces or new
+    lines; text after "#" is a comment).  A number outside 1..count, or given twice, is an error."""
+    numbers = list(numbers)
+    if path:
+        with open(path) as lines:
+            for k, line in enumerate(lines):
+                for word in line.split('#')[0].split():
+                    try:
+                        numbers.append(int(word))
+                    except ValueError:
+                        raise ValueError('%s, line %d: %r is not a particle number' % (path, k + 1, word)) from None
+    repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+    if repeated:
+        raise ValueError('particles restrained more than once: %s' % ' '.join(map(str, repeated)))
+    outside = sorted(n for n in numbers if not 1 <= n <= count)
+    if outside:
+        raise ValueError('particles to restrain outside the structure of %d particles (numbered from 1): %s'
+                         % (count, ' '.join(map(str, outside))))
+    return sorted(n - 1 for n in numbers)
+
+
+def restraint_force(indices, positions, k=RESTRAINT_K):
+    """Harmonic restraints that hold the particles of indices (counted from 0) near their anchors, their rows of
+    positions (nm): energy k d^2/2, with k in kJ/mol/nm^2 and d the distance from the anchor in the periodic box
+    (periodicdistance), so that a particle that crosses a face of the box is pulled back to its anchor and not to
+    the image on the other side.  At temperature T a particle stays about sqrt(kB T/k) from its anchor along each
+    axis: 0.051 nm at 310 K with the default k."""
+    if not k > 0:
+        raise ValueError('the force constant of the restraints must be positive')
+    force = mm.CustomExternalForce('0.5*k*periodicdistance(x, y, z, x0, y0, z0)^2')
+    for name in ('k', 'x0', 'y0', 'z0'):
+        force.addPerParticleParameter(name)
+    for i in indices:
+        force.addParticle(int(i), [float(k)] + [float(c) for c in positions[i]])
+    return force
+
+
+def restraint_summary(restrained, k):
+    """One line on the restraints: the number of beads, the numbers (from 1) of the first ten, and k."""
+    numbers = ' '.join(str(i + 1) for i in restrained[:10]) + (' ...' if len(restrained) > 10 else '')
+    return 'Restraints: %d bead%s (%s) held at their starting positions, k %g kJ/mol/nm^2' % (
+        len(restrained), '' if len(restrained) == 1 else 's', numbers, k)
+
+
+def create_system(names, chains, box, xi=None, enm_pairs=(), cutoff=CUTOFF, restrained=(), positions=None,
+                  restraint_k=RESTRAINT_K):
     """An OpenMM System with the COCOMO2 model, in a cubic periodic box of side box (nm).
 
     names and chains come from read_beads(); xi from exposure() (default: 1 for every bead, a
-    disordered protein); enm_pairs from elastic_network().
+    disordered protein); enm_pairs from elastic_network().  With restrained, from restrained_particles(), the
+    restraints of restraint_force() hold those beads at their rows of positions (nm), with the constant restraint_k.
     """
     n = len(names)
     xi = np.ones(n) if xi is None else np.asarray(xi)
@@ -327,6 +381,8 @@ def create_system(names, chains, box, xi=None, enm_pairs=(), cutoff=CUTOFF):
         for i, j, r0 in enm_pairs:
             enm.addBond(i, j, r0, ENM_K)
         system.addForce(enm)
+    if len(restrained):
+        system.addForce(restraint_force(restrained, positions, restraint_k))
     return system
 
 
