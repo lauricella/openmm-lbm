@@ -3,7 +3,14 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## Unreleased
+## 0.6.8 (2026-12-03)
+
+The examples of the coarse-grained models of proteins, COCOMO2 and OPEP8: the OPEP8 model apart from its run, the
+interpolation stencil and the density of the fluid, harmonic restraints, all-atom and one-bead-per-residue
+structures, a reference structure for the folded domains, and a check of the inputs at a restart. The C++ code of the
+plugin is that of version 0.6.0, apart from comments: the results of the plugin are the same. With their defaults the
+COCOMO2 scripts give the runs of 0.6.7, file by file, and write one more file, `<prefix>_inputs.json`; the fluid of
+`opep/main.py` has the density of water at 310 K, 993.3 kg/m³.
 
 ### Examples
 - The COCOMO2 and OPEP8 scripts (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`,

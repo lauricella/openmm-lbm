@@ -3,14 +3,22 @@ OpenMM plugin coupling molecular dynamics to a thread-safe lattice Boltzmann flu
 forcing) for coarse-grained simulations with hydrodynamics. Particles exchange friction and thermal noise with the
 fluid. Native OpenMM plugin with Reference, CUDA, OpenCL and HIP platforms.
 
-**Version 0.6.7 (2026-12-01).** The fluid, solid walls (bounce-back or regularized), open faces with an imposed
+**Version 0.6.8 (2026-12-03).** The fluid, solid walls (bounce-back or regularized), open faces with an imposed
 velocity, density or both, thermal fluctuations of the fluid and the particle-fluid coupling, with the explicit or the
 centred drag, at the nearest node or through an interpolation stencil, run on all platforms (Reference, CUDA, OpenCL,
 HIP), with one domain or with the lattice divided over MPI ranks, one GPU per rank ([running on several
 GPUs](docs/user_guide/parallel.md)); the platforms agree with each other.
+Version 0.6.8 extends the examples of the coarse-grained models of proteins, COCOMO2 and OPEP8: the OPEP8 model apart
+from its run, which has parameter sets, output files and restarts as the COCOMO2 example; in all their scripts the
+interpolation stencil and the density of the fluid, particles held in place by harmonic restraints, all-atom and
+one-bead-per-residue structures, a reference structure for the elastic network and the surfaces of the folded
+domains, independent of the starting positions
+([the reference structure](examples/README.md#the-reference-structure-of-the-folded-domains)), and a check of the
+inputs at a restart.
 Version 0.6.7 adds an example with another coarse-grained model of proteins, OPEP8, with folded domains and
-disordered regions ([examples](examples/README.md#opepmainpy-and-opepopep8py)), and explains how to hold coupled particles in place
-with a restraint ([particles held in place](docs/user_guide/api_reference.md#particles-held-in-place)).
+disordered regions ([examples](examples/README.md#opepmainpy-and-opepopep8py)), and explains how to hold coupled
+particles in place with a restraint
+([particles held in place](docs/user_guide/api_reference.md#particles-held-in-place)).
 Version 0.6.6 adds two examples of a protein in a flow out of equilibrium, a double Couette flow
 between moving open faces and a Poiseuille flow between walls, with a repulsive wall potential for the beads
 ([examples](examples/README.md)), lets the COCOMO2 examples run several proteins, each with its own elastic network,
@@ -59,7 +67,7 @@ CMake builds every GPU platform (`LBM_BUILD_CUDA_LIB`, `LBM_BUILD_OPENCL_LIB`, `
 the OpenMM in `OPENMM_DIR` has (its header and its library) and the system can compile, and the Python wrapper
 (`LBM_BUILD_PYTHON_WRAPPERS`) if SWIG and Python with the OpenMM module, NumPy, setuptools and pip are
 installed. It says why it leaves a part out, and ends with the list of what it builds, for example
-`-- openmm-lbm 0.6.7: platforms to build: Reference, CUDA, OpenCL; Python wrapper: yes; MPI: no`. An option set to `ON`
+`-- openmm-lbm 0.6.8: platforms to build: Reference, CUDA, OpenCL; Python wrapper: yes; MPI: no`. An option set to `ON`
 for a part that cannot be built stops `cmake` with an error. CMake also prints the version of OpenMM it found
 and stops with an error if it is older than 8.3 (it warns if it is newer than 8.6, the newest tested version).
 All the checks, options and messages are in
