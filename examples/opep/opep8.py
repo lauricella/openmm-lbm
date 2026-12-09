@@ -600,8 +600,88 @@ def read_domains(path, chains):
 
 
 def centred(positions, box):
-    """The positions translated so that their mean is at the centre of the box."""
-    return positions - positions.mean(axis=0) + 0.5*box
+    """The positions translated so that their mean is at the centre of the box (box_sides())."""
+    return positions - positions.mean(axis=0) + 0.5*box_sides(box)
+
+
+def box_sides(box):
+    """The three sides (nm) of a rectangular periodic box, as an array: box is one number, the side of a cubic box,
+    or three, the sides along x, y and z.  Every side must be finite and positive."""
+    if box is None:
+        raise ValueError('the box is not given')
+    sides = np.asarray(box, dtype=float).reshape(-1)
+    if sides.size == 1:
+        sides = np.repeat(sides, 3)
+    if sides.size != 3:
+        raise ValueError('the box takes one side (a cubic box) or three sides (x y z), not %d values' % sides.size)
+    if not np.all(np.isfinite(sides)) or np.any(sides <= 0):
+        raise ValueError('the sides of the box must be finite and positive, not %s nm'
+                         % ' '.join('%g' % side for side in sides))
+    return sides
+
+
+def lattice_nodes(box, spacing):
+    """The nodes along x, y and z of the lattice of cubic cells of side spacing (nm) that fills the box (box_sides()).
+    Each side must be a whole number of spacings, within a relative 1e-9, and is checked alone; it is never changed to
+    become one: the error names the side and the two nearest valid sides."""
+    nodes = []
+    for axis, side in zip('xyz', box_sides(box)):
+        n = round(side/spacing)
+        if n < 1 or abs(n*spacing - side) > 1e-9*side:
+            below = max(math.floor(side/spacing), 1)
+            raise ValueError('the side of the box along %s, %g nm, is not a whole number of lattice spacings of %g nm: '
+                             'the nearest valid sides are %g and %g nm'
+                             % (axis, side, spacing, below*spacing, (below + 1)*spacing))
+        nodes.append(n)
+    return nodes
+
+
+def box_vectors(box):
+    """The three periodic box vectors (nm) of the rectangular box (box_sides())."""
+    a, b, c = box_sides(box)
+    return mm.Vec3(a, 0, 0), mm.Vec3(0, b, 0), mm.Vec3(0, 0, c)
+
+
+def box_text(box, form='%g'):
+    """The box in a printed summary: '20 nm' for a cubic box, as the scripts printed it before the rectangular boxes,
+    '20 x 20 x 40 nm' otherwise; form formats each side."""
+    sides = box_sides(box)
+    if sides[0] == sides[1] == sides[2]:
+        return (form + ' nm') % sides[0]
+    return ' x '.join(form % side for side in sides) + ' nm'
+
+
+def grid_text(nodes):
+    """The lattice in a printed summary: '40^3' for a cubic one, '40 x 40 x 80' otherwise."""
+    if nodes[0] == nodes[1] == nodes[2]:
+        return '%d^3' % nodes[0]
+    return '%d x %d x %d' % tuple(nodes)
+
+
+def periodic_image_warnings(positions, chains, box, cutoff):
+    """Warnings, as text, for the chains of the starting structure that may interact with their own periodic images: a
+    prudent check, not a proof that they do.  A chain is reported when its extent along an axis plus the cutoff (nm)
+    exceeds the side of the box along that axis; otherwise when its size plus the cutoff exceeds the shortest side,
+    because the extent along an axis changes as the chain rotates.  The size is twice the largest distance of a
+    particle from the centre of the chain, an upper bound of its extent along any direction.  A chain that meets the
+    images of other chains is not reported: that is the periodic system."""
+    sides = box_sides(box)
+    positions = np.asarray(positions, dtype=float)
+    warnings = []
+    for start, end in chain_ranges(chains):
+        x = positions[start:end]
+        extent = x.max(axis=0) - x.min(axis=0)
+        size = 2*np.sqrt(((x - x.mean(axis=0))**2).sum(axis=1).max())
+        axes = [axis for axis in range(3) if extent[axis] + cutoff > sides[axis]]
+        if axes:
+            warnings.append('chain %s extends %s nm along %s: with the cutoff of %g nm it may interact with its own '
+                            'periodic image (box %s)' % (
+                                chains[start], ', '.join('%.1f' % extent[axis] for axis in axes),
+                                ', '.join('xyz'[axis] for axis in axes), cutoff, box_text(sides)))
+        elif size + cutoff > sides.min():
+            warnings.append('chain %s is up to %.1f nm across: with the cutoff of %g nm it may interact with its own '
+                            'periodic image if it rotates (box %s)' % (chains[start], size, cutoff, box_text(sides)))
+    return warnings
 
 
 # Restraints, not part of the model: the same functions as in cocomo2.py, copied as those above (the test checks
@@ -831,8 +911,8 @@ def write_beads(path, names, chains, positions, box=None):
             raise ValueError('chain %s has %d residues: a PDB file numbers at most 9999' % (chains[start], end - start))
     with open(path, 'w') as pdb:
         pdb.write('REMARK   1 %s %s, %s\n' % (BEADS_REMARK, MODEL, MAPPING))
-        if box:
-            pdb.write('CRYST1%9.3f%9.3f%9.3f  90.00  90.00  90.00 P 1           1\n' % (10*box, 10*box, 10*box))
+        if box is not None:
+            pdb.write('CRYST1%9.3f%9.3f%9.3f  90.00  90.00  90.00 P 1           1\n' % tuple(10*box_sides(box)))
         number = 0
         for i, (name, chain, xyz) in enumerate(zip(names, chains, 10*np.asarray(positions))):
             number = 1 if i == 0 or chain != chains[i - 1] else number + 1
@@ -915,7 +995,8 @@ def nonbonded_force(types, cutoff=CUTOFF, switch=SWITCH):
 
 def create_system(types, box, bonds=(), enm_pairs=(), cutoff=CUTOFF, switch=SWITCH, restrained=(), positions=None,
                   restraint_k=RESTRAINT_K):
-    """An OpenMM System with the OPEP8 model, in a cubic periodic box of side box (nm).
+    """An OpenMM System with the OPEP8 model, in a rectangular periodic box: box is one side (nm), of a cubic box, or
+    three (box_sides()).
 
     types come from residue_types(), bonds from chain_bonds(), enm_pairs from elastic_network().  The forces are in
     groups 0 (chain bonds), 1 (elastic network) and 2 (nonbonded terms, nonbonded_force()).  With restrained, from
@@ -926,7 +1007,7 @@ def create_system(types, box, bonds=(), enm_pairs=(), cutoff=CUTOFF, switch=SWIT
     if unknown:
         raise ValueError('types not in OPEP8: %s' % ', '.join(unknown))
     system = mm.System()
-    system.setDefaultPeriodicBoxVectors(mm.Vec3(box, 0, 0), mm.Vec3(0, box, 0), mm.Vec3(0, 0, box))
+    system.setDefaultPeriodicBoxVectors(*box_vectors(box))
     for kind in types:
         system.addParticle(MASSES[amino_acid(kind)]*MASS_UNIT)
     bonded = set()

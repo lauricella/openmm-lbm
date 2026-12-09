@@ -18,6 +18,12 @@ lattice spacing 0.5 nm, time step 10 fs, box 20 nm, nearest-node coupling (--ste
 docs/user_guide/interpolation.md), 1000 steps, a report every 100.  The lattice spacing, time step and relaxation
 time tau that the plugin uses are printed at the start.
 
+The box is cubic, --box L, or rectangular, --box LX LY LZ (nm).  With the fluid each side must be a whole number of
+lattice spacings (the lattice has cubic cells): a side that is not stops the script, which names the nearest valid
+sides; without the fluid (--no-lb) any finite and positive sides.  The script warns, without stopping, when a chain
+of the starting structure may interact with its own periodic image (the extent along an axis, or the size of the
+chain, plus the cutoff, beyond a side of the box: examples/README.md, Rectangular boxes).
+
 Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
   ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
              (the C-terminal tail 73-76 is flexible); box 20 nm, friction 10/ps, time step 10 fs,
@@ -126,7 +132,9 @@ def parse_arguments():
     parser.add_argument('--restrain-k', type=float, default=opep8.RESTRAINT_K,
                         help='force constant of the restraints (kJ/mol/nm^2, default %g)' % opep8.RESTRAINT_K)
     parser.add_argument('--no-lb', action='store_true', help='no fluid: LangevinMiddleIntegrator')
-    parser.add_argument('--box', type=float, help='side of the cubic box (nm, default 20)')
+    parser.add_argument('--box', type=float, nargs='+', metavar='L',
+                        help='side of a cubic box, or the three sides LX LY LZ of a rectangular box (nm, default 20); '
+                             'with the fluid each side must be a whole number of lattice spacings')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
     parser.add_argument('--temperature', type=float, default=310.0, help='temperature (K, default 310)')
     parser.add_argument('--friction', type=float, help='friction per unit mass (1/ps, default 10)')
@@ -181,6 +189,12 @@ def parse_arguments():
             args.output += '_fluct'
         if not args.no_lb and args.stencil != 'NearestNode':
             args.output += '_' + args.stencil.lower()
+    try:
+        args.box = opep8.box_sides(args.box)
+        if not args.no_lb:
+            opep8.lattice_nodes(args.box, args.spacing)
+    except ValueError as error:
+        parser.error(str(error))
     if args.checkpoint is None:
         args.checkpoint = 100*args.report
     if args.checkpoint % args.report != 0:
@@ -326,6 +340,8 @@ def main():
     else:
         names, chains, positions = opep8.read_beads(args.pdb)
     positions = opep8.centred(positions, args.box)
+    for warning in opep8.periodic_image_warnings(positions, chains, args.box, opep8.CUTOFF):
+        print('Warning: %s' % warning, file=sys.stderr)
     if args.write_beads:
         opep8.write_beads(args.write_beads, names, chains, positions, args.box)
     domains = opep8.read_domains(args.domains, chains) if args.domains else (
@@ -344,16 +360,14 @@ def main():
     masses = [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
     ranges = opep8.chain_ranges(chains)
 
-    nodes = round(args.box/args.spacing)
     force = None
     if args.no_lb:
         integrator = mm.LangevinMiddleIntegrator(args.temperature, args.friction, args.dt)
         integrator.setRandomNumberSeed(args.seed)
     else:
-        if abs(nodes*args.spacing - args.box) > 1e-9*args.box:
-            raise ValueError('the box must be a whole number of lattice spacings')
+        nodes = opep8.lattice_nodes(args.box, args.spacing)
         force = LBMForce()
-        force.setGridSize(nodes, nodes, nodes)
+        force.setGridSize(*nodes)
         force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
             unit.dalton/unit.nanometer**3))
         force.setKinematicViscosity(args.viscosity)
@@ -371,7 +385,7 @@ def main():
         integrator = mm.VerletIntegrator(args.dt)
 
     topology = app.Topology()
-    topology.setPeriodicBoxVectors([mm.Vec3(args.box, 0, 0), mm.Vec3(0, args.box, 0), mm.Vec3(0, 0, args.box)])
+    topology.setPeriodicBoxVectors(opep8.box_vectors(args.box))
     chain = None
     for i, kind in enumerate(types):
         if i == 0 or chains[i] != chains[i - 1]:
@@ -390,9 +404,9 @@ def main():
         print(opep8.reference_summary(args.reference, positions, reference, domains))
     if restrained:
         print(opep8.restraint_summary(restrained, args.restrain_k))
-    print('%d chain bonds, %d elastic bonds; platform %s; box %g nm, %s' % (
-        len(bonds), len(pairs), simulation.context.getPlatform().getName(), args.box,
-        'no fluid (Langevin)' if args.no_lb else '%d^3 nodes' % nodes))
+    print('%d chain bonds, %d elastic bonds; platform %s; box %s, %s' % (
+        len(bonds), len(pairs), simulation.context.getPlatform().getName(), opep8.box_text(args.box),
+        'no fluid (Langevin)' if args.no_lb else '%s nodes' % opep8.grid_text(nodes)))
     if not args.no_lb:
         dx, dt, tau = force.getLatticeParametersInContext(simulation.context)
         print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (

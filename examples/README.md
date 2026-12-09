@@ -424,6 +424,35 @@ python $EX/cocomo/shear.py --pdb three.pdb --surface $EX/cocomo/data/sod1.surfac
 `diffusion.py` looks for a `--pdb`, `--all-atom`, `--surface` or `--reference` file that is not in the working
 directory in `cocomo/data/`; the other scripts take the paths as given.
 
+### Rectangular boxes
+
+`cocomo/diffusion.py`, `cocomo/kick.py` and `opep/main.py` take a cubic box, `--box L`, or a rectangular one with
+three different sides, `--box LX LY LZ`, in nm (`shear.py` and `poiseuille.py` already take `--box LX LY` and
+`--height`). `--box 20` and `--box 20 20 20` give the same run, file by file.
+
+```bash
+python $EX/opep/main.py --preset ubiquitin --box 20 20 40             # 40 x 40 x 80 nodes of 0.5 nm
+python $EX/cocomo/diffusion.py --preset sod1 --box 15 15 30
+python $EX/cocomo/kick.py --preset ubiquitin --nodes 30 30 60          # 9 x 9 x 18 nm, nodes of 0.3 nm
+python $EX/opep/main.py --preset ubiquitin --box 20 21.3 40 --no-lb    # no fluid: any sides
+```
+
+- **With the fluid each side must be a whole number of lattice spacings** (`--spacing`): the lattice fills the box
+  with cubic cells, $`\Delta x = L_x/n_x = L_y/n_y = L_z/n_z`$, which the plugin requires
+  ([getting started](../docs/user_guide/getting_started.md#what-each-part-does)). Each side is checked alone, within
+  a relative $`10^{-9}`$, and never changed: a side that is not a whole number of spacings stops the script, which
+  names it and gives the two nearest valid sides. Without fluid (`--no-lb`) the sides only have to be finite and
+  positive. The nodes along each axis are printed with the box, `40 x 40 x 80` (`40^3` for a cubic box).
+- `kick.py` also takes the nodes instead of the box, `--nodes N` or `--nodes NX NY NZ`; the box is then the nodes
+  times the spacing. `--box` and `--nodes` exclude each other.
+- **Periodic images.** The scripts warn, without stopping, when a chain of the starting structure may interact with
+  its own periodic image: when its extent along an axis plus the cutoff of the model (3 nm in COCOMO2, 1 nm in
+  OPEP8) exceeds the side along that axis, or when its size (twice the largest distance of a bead from the centre of
+  the chain) plus the cutoff exceeds the shortest side, since the extent along an axis changes as the chain rotates.
+  It is a prudent check on the starting structure, not a proof that the chain meets its image. A short side is also
+  limited by OpenMM, which stops if the cutoff exceeds half of it.
+- A restart needs the same box: with another box the System differs and the restart stops (`<prefix>_inputs.json`).
+
 ### The structure files: all-atom and one bead per residue
 
 The COCOMO2 scripts and `opep/main.py` read a structure in two forms, given by two options that exclude each other:

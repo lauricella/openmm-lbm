@@ -19,8 +19,9 @@ temperature and friction, without fluid.  The viscosity is given in physical uni
 plugin converts it to the relaxation time tau of the lattice, which the script prints with the lattice spacing, the
 time step and the interpolation stencil of the coupling (--stencil, default NearestNode,
 docs/user_guide/interpolation.md).  The parameters of the
-fluid are those of the single-bead kick: a box of 30 nm with 100^3 nodes of 0.3 nm (--box gives the side in nm,
---nodes the number of nodes), nu = 1.5 nm^2/ps (tau = 1), density 993 kg/m^3, friction 10/ps, time step 10 fs,
+fluid are those of the single-bead kick: a box of 30 nm with 100^3 nodes of 0.3 nm (--box gives the side in nm, or
+the three sides LX LY LZ of a rectangular box; --nodes instead gives the number of nodes per side, or along x, y and
+z; the two options exclude each other), nu = 1.5 nm^2/ps (tau = 1), density 993 kg/m^3, friction 10/ps, time step 10 fs,
 v0 = 9 nm/ps, 2000 steps.  The momentum of the fluid is never removed: the momentum that the protein gives to the
 fluid stays there, and the protein ends at the velocity of the whole system, M v0/(M + M_fluid).
 
@@ -58,6 +59,7 @@ harmonic restraints, as in diffusion.py (see its --help); those beads receive th
 import argparse
 import math
 import os
+import sys
 
 import numpy as np
 import openmm as mm
@@ -79,8 +81,12 @@ PRESETS = {
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--preset', choices=sorted(PRESETS), default='peptide', help='protein (default peptide)')
-    parser.add_argument('--box', type=float, help='side of the cubic box in nm (default 30: 100 nodes of 0.3 nm)')
-    parser.add_argument('--nodes', type=int, help='lattice nodes per side, instead of --box (default 100)')
+    parser.add_argument('--box', type=float, nargs='+', metavar='L',
+                        help='side of a cubic box, or the three sides LX LY LZ of a rectangular box, in nm (default '
+                             '30: 100 nodes of 0.3 nm); with the fluid each side must be a whole number of spacings')
+    parser.add_argument('--nodes', type=int, nargs='+', metavar='N',
+                        help='lattice nodes per side, or along x, y and z, instead of --box (default 100); the box is '
+                             'then the nodes times the spacing')
     parser.add_argument('--spacing', type=float, default=0.3, help='lattice spacing in nm (default 0.3)')
     parser.add_argument('--dt', type=float, default=0.01, help='time step in ps (default 0.01)')
     parser.add_argument('--viscosity', type=float, default=1.5,
@@ -138,12 +144,22 @@ def parse_arguments():
     args = parser.parse_args()
     if args.box is not None and args.nodes is not None:
         parser.error('give either --box or --nodes')
-    if args.box is not None:
-        args.nodes = round(args.box/args.spacing)
-        if abs(args.nodes*args.spacing - args.box) > 1e-9*args.box:
-            parser.error('the box must be a whole number of lattice spacings')
-    elif args.nodes is None:
-        args.nodes = 100
+    try:
+        if args.box is not None:
+            args.box = cocomo2.box_sides(args.box)
+            if not args.no_lb:                 # the box of the lattice is its nodes times the spacing, as before
+                args.nodes = cocomo2.lattice_nodes(args.box, args.spacing)
+                args.box = cocomo2.box_sides([n*args.spacing for n in args.nodes])
+        else:
+            if args.nodes is None:
+                args.nodes = [100]
+            if len(args.nodes) not in (1, 3) or min(args.nodes) < 1:
+                raise ValueError('--nodes takes one positive number of nodes (a cubic box) or three (x y z), not %s'
+                                 % ' '.join(str(n) for n in args.nodes))
+            args.nodes = 3*args.nodes if len(args.nodes) == 1 else args.nodes
+            args.box = cocomo2.box_sides([n*args.spacing for n in args.nodes])
+    except ValueError as error:
+        parser.error(str(error))
     if args.repeats < 1 or args.equilibration < 0:
         parser.error('--repeats must be at least 1 and --equilibration not negative')
     if args.no_lb and args.fluid_fluctuations:
@@ -187,12 +203,14 @@ def select_platform(name, precision):
 def main():
     args = parse_arguments()
     preset = PRESETS[args.preset]
-    box = args.nodes*args.spacing
+    box = args.box
     if args.all_atom:
         names, chains, positions = cocomo2.alpha_carbon_beads(args.all_atom)
     else:
         names, chains, positions = cocomo2.read_beads(args.pdb)
     positions = cocomo2.centred(positions, box)
+    for warning in cocomo2.periodic_image_warnings(positions, chains, box, cocomo2.CUTOFF):
+        print('Warning: %s' % warning, file=sys.stderr)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
     if args.reference:                  # the geometry of the elastic network, and the surfaces without --surface
         reference, residues = cocomo2.read_reference(args.reference, names, chains, exposed + network)
@@ -216,7 +234,7 @@ def main():
     force = None
     if not args.no_lb:
         force = LBMForce()
-        force.setGridSize(args.nodes, args.nodes, args.nodes)
+        force.setGridSize(*args.nodes)
         force.setFluidDensity(density)
         force.setKinematicViscosity(args.viscosity)
         force.setFriction(args.friction)
@@ -243,9 +261,9 @@ def main():
         context = mm.Context(system, integrator, platform, properties)
         context.setPositions(positions)
         if r == 0:
-            print('Platform %s; %s: %d beads in %d chain(s), %.1f Da, %d elastic bonds; box %.1f nm' % (
+            print('Platform %s; %s: %d beads in %d chain(s), %.1f Da, %d elastic bonds; box %s' % (
                 platform.getName(), os.path.basename(args.all_atom or args.pdb), len(names), len(cocomo2.chain_ranges(chains)),
-                masses.sum(), len(pairs), box))
+                masses.sum(), len(pairs), cocomo2.box_text(box, '%.1f')))
             print('Folded domains %s; elastic network %s' % (
                 ', '.join('%d-%d' % d for d in exposed) or 'none', ', '.join('%d-%d' % d for d in network) or 'none'))
             if args.reference:
@@ -257,7 +275,8 @@ def main():
                 fluid = 'no fluid (Langevin)'
             else:
                 dx, dt, tau = force.getLatticeParametersInContext(context)
-                fluid = '%d^3 nodes, viscosity %g nm^2/ps (tau %.4f)' % (args.nodes, args.viscosity, tau)
+                fluid = '%s nodes, viscosity %g nm^2/ps (tau %.4f)' % (cocomo2.grid_text(args.nodes), args.viscosity,
+                                                                         tau)
                 print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
                     dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density,
                     args.stencil))

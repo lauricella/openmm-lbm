@@ -24,7 +24,10 @@ Parameter sets (--preset):
   rlp        an intrinsically disordered protein (166 beads, data/rlp.pdb), no elastic network; box
              20 nm, friction 100/ps, time step 2 fs, nu = 1.0035 nm^2/ps (water at 20 C, tau = 0.52), 10 ns
 All use a lattice spacing of 0.5 nm, water density, 298 K and the removal of the fluid momentum at
-every step.  For a protein in water pass the viscosity of water at the temperature of the run, in nm^2/ps:
+every step.  The box is cubic, --box L, or rectangular, --box LX LY LZ (nm); with the fluid each side must be a whole
+number of lattice spacings, without it (--no-lb) any finite and positive sides.  A warning, which does not stop the
+script, says when a chain of the starting structure may interact with its own periodic image (examples/README.md,
+Rectangular boxes).  For a protein in water pass the viscosity of water at the temperature of the run, in nm^2/ps:
 --viscosity 0.893 at 298 K, --viscosity 0.696 --temperature 310 at 310 K.
 
 Another structure: --pdb, a coarse-grained PDB file with one bead per residue from any source (cocomo2.read_beads(),
@@ -161,7 +164,9 @@ def parse_arguments():
     parser.add_argument('--stencil', choices=STENCILS, default='NearestNode',
                         help='interpolation stencil of the coupling (default NearestNode)')
     parser.add_argument('--density', type=float, default=1000.0, help='fluid density (kg/m^3, default 1000)')
-    parser.add_argument('--box', type=float, help='side of the cubic box (nm)')
+    parser.add_argument('--box', type=float, nargs='+', metavar='L',
+                        help='side of a cubic box, or the three sides LX LY LZ of a rectangular box (nm); with the '
+                             'fluid each side must be a whole number of lattice spacings')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
     parser.add_argument('--friction', type=float, help='friction (1/ps)')
     parser.add_argument('--viscosity', type=float, help='kinematic viscosity (nm^2/ps)')
@@ -243,6 +248,12 @@ def parse_arguments():
             args.output += '_fluct'
         if not args.no_lb and args.stencil != 'NearestNode':
             args.output += '_' + args.stencil.lower()
+    try:
+        args.box = cocomo2.box_sides(args.box)
+        if not args.no_lb:
+            cocomo2.lattice_nodes(args.box, args.spacing)
+    except ValueError as error:
+        parser.error(str(error))
     if args.checkpoint is None:
         args.checkpoint = 100*args.report
     return args
@@ -405,6 +416,8 @@ def main():
         names, chains, positions = cocomo2.read_beads(args.pdb)
     ranges = cocomo2.chain_ranges(chains)
     positions = cocomo2.centred(positions, args.box)
+    for warning in cocomo2.periodic_image_warnings(positions, chains, args.box, cocomo2.CUTOFF):
+        print('Warning: %s' % warning, file=sys.stderr)
     if args.write_beads:
         cocomo2.write_beads(args.write_beads, names, chains, positions, args.box)
     exposed, network = cocomo2.folded_domains(chains, args.domain, args.enm_domain, args.domains, args.enm_domains)
@@ -431,11 +444,8 @@ def main():
         integrator = mm.LangevinMiddleIntegrator(args.temperature, args.friction, args.dt)
         integrator.setRandomNumberSeed(args.seed)
     else:
-        nodes = round(args.box/args.spacing)
-        if abs(nodes*args.spacing - args.box) > 1e-9*args.box:
-            raise ValueError('the box must be a whole number of lattice spacings')
         force = LBMForce()
-        force.setGridSize(nodes, nodes, nodes)
+        force.setGridSize(*cocomo2.lattice_nodes(args.box, args.spacing))
         force.setFluidDensity((args.density*unit.kilogram/unit.meter**3*unit.AVOGADRO_CONSTANT_NA).value_in_unit(
             unit.dalton/unit.nanometer**3))
         force.setKinematicViscosity(args.viscosity)
@@ -452,7 +462,7 @@ def main():
         integrator = mm.VerletIntegrator(args.dt)
 
     topology = app.Topology()
-    topology.setPeriodicBoxVectors([mm.Vec3(args.box, 0, 0), mm.Vec3(0, args.box, 0), mm.Vec3(0, 0, args.box)])
+    topology.setPeriodicBoxVectors(cocomo2.box_vectors(args.box))
     chain = None
     for i, name in enumerate(names):
         if i == 0 or chains[i] != chains[i - 1]:
@@ -469,9 +479,10 @@ def main():
         print(cocomo2.reference_summary(args.reference, positions, reference, network, exposed, args.surface))
     if restrained:
         print(cocomo2.restraint_summary(restrained, args.restrain_k))
-    print('Platform %s; %d beads, %d elastic bonds, box %g nm, %s' % (
-        platform.getName(), len(names), len(pairs), args.box,
-        'no fluid (Langevin)' if args.no_lb else '%d^3 lattice nodes' % round(args.box/args.spacing)))
+    print('Platform %s; %d beads, %d elastic bonds, box %s, %s' % (
+        platform.getName(), len(names), len(pairs), cocomo2.box_text(args.box),
+        'no fluid (Langevin)' if args.no_lb else '%s lattice nodes' % cocomo2.grid_text(
+            cocomo2.lattice_nodes(args.box, args.spacing))))
     print('Friction %g 1/ps, viscosity %g nm^2/ps, %g K, dt %g ps, %d steps (%g ns)%s' % (
         args.friction, args.viscosity, args.temperature, args.dt, args.steps, args.steps*args.dt/1000,
         '' if args.no_lb else ', %s drag%s' % (args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations

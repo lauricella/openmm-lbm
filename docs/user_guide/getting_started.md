@@ -80,8 +80,11 @@ Mach number   0.00173
 
 **The box defines the lattice.** The fluid fills the periodic box of the System. `setGridSize(nx, ny, nz)` sets the
 number of lattice nodes along each box vector. The box must be rectangular and the lattice cells must be cubic: the
-lattice spacing $`\Delta x = L_x/n_x`$ must equal $`L_y/n_y`$ and $`L_z/n_z`$. Here
-$`\Delta x = 4\ \mathrm{nm}/8 = 0.5\ \mathrm{nm}`$.
+lattice spacing $`\Delta x = L_x/n_x`$ must equal $`L_y/n_y`$ and $`L_z/n_z`$ (within a relative $`10^{-6}`$; the
+Context is not created otherwise). Here $`\Delta x = 4\ \mathrm{nm}/8 = 0.5\ \mathrm{nm}`$. A rectangular box
+has three different sides, each a whole number of spacings: for example 20 x 20 x 40 nm with 40 x 40 x 80 nodes of
+0.5 nm. The protein examples take it as `--box LX LY LZ`
+([examples/README.md](../../examples/README.md#rectangular-boxes)).
 
 **The fluid has a density and a kinematic viscosity.** The defaults are those of water:
 602.214 Da/nm³ (1 g/cm³) and 1.0035 nm²/ps (1.0035e-6 m²/s, water at 20 °C). Give the viscosity in every script,

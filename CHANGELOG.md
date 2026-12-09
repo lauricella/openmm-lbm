@@ -3,6 +3,23 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
+## Unreleased
+
+### Examples
+- Rectangular boxes in `cocomo/diffusion.py`, `cocomo/kick.py` and `opep/main.py`: `--box L` for a cubic box, as
+  before, or `--box LX LY LZ` (nm) for a box with three different sides; `kick.py` also takes `--nodes NX NY NZ`.
+  With the fluid each side must be a whole number of lattice spacings, checked side by side and never changed: the
+  script stops and gives the nearest valid sides; without fluid (`--no-lb`) the sides need only be finite and
+  positive, so a box that is not a whole number of spacings, refused before with `--no-lb` too, now runs. The lattice,
+  the box vectors of the System and of the Topology, the centring of the structure, the CRYST1 record of
+  `--write-beads` and the printed summary follow the three sides; a restart with another box stops. `--box L` and
+  `--box L L L` give the same run, and with a cubic box the scripts give the runs of 0.6.8, file by file, with the
+  same printed summary. The shared functions are in `cocomo2.py` and, copied, in `opep8.py` (`box_sides()`,
+  `lattice_nodes()`, `box_vectors()`, `periodic_image_warnings()`). Tests in `python/tests/TestExamples.py`.
+- A warning, which does not stop the run, when a chain of the starting structure may interact with its own periodic
+  image: its extent along an axis, or its size, plus the cutoff of the model exceeds a side of the box
+  (`examples/README.md`, Rectangular boxes).
+
 ## 0.6.8 (2026-12-03)
 
 The examples of the coarse-grained models of proteins, COCOMO2 and OPEP8: the OPEP8 model apart from its run, the
