@@ -165,7 +165,9 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   own without `--fluid-fluctuations`, takes a large part of the momentum of the beads (docs/validation.md, T2 and T6).
 - The script writes the trajectory (DCD, positions in Å as in every DCD file, wrapped into the box), the energies
   (OpenMM's log), the temperature of the beads and the centre of mass of the protein (`<prefix>_com.txt`, in nm, not
-  wrapped into the box), which `msd.py` reads.
+  wrapped into the box), which `msd.py` reads. `msd.py --finite-size` also gives the diffusion coefficients
+  corrected for the size of the periodic box, cubic or rectangular, from the hydrodynamic interactions with the
+  periodic images ([finite_size.md](../docs/user_guide/finite_size.md)); the measured values are printed first.
 - **Temperature.** `<prefix>_temperature.txt` (step, time in ps, temperature in K) is written by the reporter of the
   plugin, `openmmlbm.LBMTemperatureReporter`, which gives the right temperature for the drag scheme
   ([theory.md](../docs/theory.md), section 2, Which velocity has the right temperature); with `--no-lb` by OpenMM. The
@@ -452,6 +454,12 @@ python $EX/opep/main.py --preset ubiquitin --box 20 21.3 40 --no-lb    # no flui
   It is a prudent check on the starting structure, not a proof that the chain meets its image. A short side is also
   limited by OpenMM, which stops if the cutoff exceeds half of it.
 - A restart needs the same box: with another box the System differs and the restart stops (`<prefix>_inputs.json`).
+- **Diffusion.** In a periodic box the diffusion coefficient is smaller than in an infinite fluid, by the flow that
+  returns through the periodic images; in a rectangular box by a different amount along each axis, and along the
+  short sides of an elongated box it can even be larger. `msd.py --finite-size` adds the correction of each axis
+  ([cocomo/finite_size.py](cocomo/finite_size.py), [the user guide](../docs/user_guide/finite_size.md)):
+  `python $EX/cocomo/msd.py sod1_lb_on_com.txt --finite-size --box 15 15 30 --temperature 298 --viscosity 5.0175
+  --density 1000`.
 
 ### The structure files: all-atom and one bead per residue
 

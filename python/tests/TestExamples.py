@@ -1531,3 +1531,162 @@ def test_periodic_image_warning(tmp_path):
         'its own periodic image (box 10 x 10 x 4 nm)' in result.stderr
     result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=600)
     assert result.returncode == 0 and 'Warning: chain' not in result.stderr, result.stderr[-2000:]
+
+
+# Finite-size correction of the diffusion in a rectangular periodic box: cocomo/finite_size.py and msd.py.
+
+def _finite_size():
+    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    import finite_size
+    return finite_size
+
+
+def _integer_vectors(limits):
+    """The integer vectors m != 0 with |m_a| <= limits[a]."""
+    import numpy as np
+    ranges = [np.arange(-int(limit), int(limit) + 1) for limit in limits]
+    m = np.stack(np.meshgrid(*ranges, indexing='ij'), axis=-1).reshape(-1, 3).astype(float)
+    return m[np.any(m != 0, axis=1)]
+
+
+def _kikugawa_zeta(sides, alpha):
+    """zeta_a = C_a L_a from the other Ewald splitting, with the background term -pi/(alpha^2 V) (Kikugawa et al.
+    2015; Busch and Paschek 2023, eq 4), summed over boxes of images 13/alpha wide and of reciprocal vectors 26 alpha
+    wide: an independent check of finite_size.py."""
+    import math
+    import numpy as np
+    sides = np.asarray(sides, dtype=float)
+    volume = np.prod(sides)
+    n = _integer_vectors(np.ceil(6.5/(alpha*sides)))*sides
+    r = np.sqrt((n**2).sum(axis=1))
+    erfc = np.array([math.erfc(alpha*x) for x in r])
+    gauss = 2*alpha/math.sqrt(math.pi)*np.exp(-(alpha*r)**2)
+    real = (0.5*(erfc/r)[:, None] + 0.5*(n/r[:, None])**2*(erfc/r + gauss)[:, None]).sum(axis=0)
+    k = 2*math.pi*_integer_vectors(np.ceil(13*alpha*sides/(2*math.pi)))/sides
+    k2 = (k**2).sum(axis=1)
+    damp = np.exp(-k2/(4*alpha**2))
+    fourier = ((4*damp/k2)[:, None] - (k**2/(alpha**2*k2[:, None]))*(damp*(1 + 4*alpha**2/k2))[:, None]).sum(axis=0)
+    bracket = real + math.pi/volume*fourier - math.pi/(alpha**2*volume) - alpha/math.sqrt(math.pi)
+    return -1.5*sides*bracket
+
+
+def _wigner_mean(sides, alpha):
+    """The mean of C_a over the three axes from the isotropic Ewald sum of Yeh and Hummer 2004 (eq 11), which holds
+    for any lattice: minus the bracket of that equation."""
+    import math
+    import numpy as np
+    sides = np.asarray(sides, dtype=float)
+    volume = np.prod(sides)
+    r = np.sqrt(((_integer_vectors(np.ceil(6.5/(alpha*sides)))*sides)**2).sum(axis=1))
+    k2 = ((2*math.pi*_integer_vectors(np.ceil(13*alpha*sides/(2*math.pi)))/sides)**2).sum(axis=1)
+    bracket = (-2*alpha/math.sqrt(math.pi) + sum(math.erfc(alpha*x)/x for x in r)
+               + (4*math.pi*np.exp(-k2/(4*alpha**2))/(k2*volume)).sum() - math.pi/(volume*alpha**2))
+    return -bracket
+
+
+# Table I of Busch and Paschek 2024 (PCCP 26, 2907; arXiv 2310.01026): boxes with L_y/L_z = L_x/L_y = q, zeta_a =
+# C_a L_a; their last row is the box where zeta_x vanishes.
+BUSCH_PASCHEK_2024 = [
+    (0.95, (2.5828924663, 2.828555577, 3.096529075)), (0.90, (2.3170121640, 2.800065379, 3.378128871)),
+    (0.85, (2.0355569516, 2.747235325, 3.688644375)), (0.80, (1.7339175977, 2.663352789, 4.036025562)),
+    (0.75, (1.4069966828, 2.538694622, 4.429678724)), (0.70, (1.0490574329, 2.359206961, 4.880643368)),
+    (0.65, (0.6533320232, 2.104440785, 5.402004186)), (0.60, (0.2113689766, 1.744178359, 6.009538053)),
+    (0.57804765578, (0.0, 1.541707906, 6.308282188)),
+]
+
+
+def test_finite_size_coefficients():
+    """finite_size.py: the cubic constant 2.837297; independent of the Ewald parameter and converged in the cutoff of
+    the sums; the components permute with the sides, are equal for equal sides and scale as 1/L; the boxes of Busch
+    and Paschek (2023: L_z/L_x = L_z/L_y = 2.7933596497, zeta_x = zeta_y = 0, zeta_z = 8.1711245653; 2024: their
+    table I), with an absolute tolerance on zeta, since some components vanish; the other Ewald splitting, with the
+    background term, and the isotropic sum of Yeh and Hummer for the mean, also where components are negative."""
+    import itertools
+    import math
+    import numpy as np
+    fs = _finite_size()
+    for side in (1.0, 7.0, 20.0):
+        assert np.allclose(fs.coefficients(side)*side, fs.CUBIC, rtol=0, atol=1e-11)
+    assert abs(fs.CUBIC - 2.8372974795) < 1e-10 and abs(fs.CUBIC - 2.837297) < 1e-6
+    shapes = [(1, 1, 1), (1, 1, 2.7933596497), (1, 2, 7), (3, 1, 1), (1, 1, 10), (5, 5, 1), (0.3, 1, 2)]
+    for shape in shapes:
+        reference = fs.reduced_coefficients(shape)
+        for alpha in (0.5, 1.0, 3.0, 5.0):
+            assert np.allclose(fs.reduced_coefficients(shape, alpha=alpha), reference, rtol=0, atol=1e-11), shape
+        assert np.allclose(fs.reduced_coefficients(shape, cut=8.0), reference, rtol=0, atol=1e-13), shape
+        for order in itertools.permutations(range(3)):
+            assert np.allclose(fs.reduced_coefficients(np.array(shape)[list(order)]), reference[list(order)],
+                               rtol=0, atol=1e-12)
+        for scale in (0.1, 3.0, 50.0):
+            assert np.allclose(fs.coefficients(np.array(shape)*scale)*scale, fs.coefficients(shape), rtol=1e-12)
+    c = fs.coefficients((4, 4, 9))
+    assert abs(c[0] - c[1]) < 1e-14
+    sides = np.array([1, 1, 2.7933596497])
+    zeta = fs.coefficients(sides)*sides
+    assert abs(zeta[0]) < 1e-9 and abs(zeta[1]) < 1e-9 and abs(zeta[2] - 8.1711245653) < 1e-9
+    for q, expected in BUSCH_PASCHEK_2024:
+        sides = np.array([q*q, q, 1.0])
+        assert np.allclose(fs.coefficients(sides)*sides, expected, rtol=0, atol=1e-9), q
+    for shape in [(1, 1, 1), (1, 1, 2), (1, 1, 4), (1, 2, 7), (2.5, 2.5, 1), (0.3, 1, 2)]:
+        zeta = fs.coefficients(shape)*np.array(shape)
+        assert np.allclose(zeta, _kikugawa_zeta(shape, 2/min(shape)), rtol=0, atol=1e-9), shape
+        assert abs(fs.coefficients(shape).mean() - _wigner_mean(shape, 2/min(shape))) < 1e-9, shape
+    zeta = fs.coefficients((1, 1, 4))*np.array([1, 1, 4])
+    assert zeta[0] < -1.8 and zeta[2] > 11                                  # faster along the short sides
+    assert fs.coefficients((2.5255699178861, 2.5255699178861, 1))[2] == pytest.approx(0, abs=1e-9)   # film
+
+
+def test_finite_size_units():
+    """finite_size.py: the correction k_B T C/(6 pi eta) in nm^2/ps against the formula of Yeh and Hummer in SI
+    units, for water at 310 K (eta = rho nu = 993.3 kg/m^3 x 0.696e-6 m^2/s) in a cubic box of 10 nm; 1 mPa s in
+    Da/(nm ps); errors for a box with two sides or a viscosity that is not positive."""
+    import math
+    import numpy as np
+    fs = _finite_size()
+    eta = fs.dynamic_viscosity(0.696, 993.3)
+    assert eta == pytest.approx(0.696*993.3*1e-6/1.66053906660e-27*1e-21, rel=1e-9)
+    assert fs.MPA_S == pytest.approx(1e-3/1.66053906660e-27*1e-21, rel=1e-9)
+    si = 1.380649e-23*310*2.8372974795/(6*math.pi*993.3*0.696e-6*10e-9)      # m^2/s
+    assert np.allclose(fs.correction(10, 310, eta), si*1e6, rtol=1e-8)     # 1 m^2/s = 1e6 nm^2/ps
+    with pytest.raises(ValueError):
+        fs.coefficients((10, 10))
+    with pytest.raises(ValueError):
+        fs.correction(10, 310, 0)
+
+
+def test_msd_finite_size(tmp_path):
+    """msd.py --finite-size: the measured D, D_x, D_y and D_z are printed as before, then the coefficients, the
+    correction of each component and the corrected values, whose mean is the corrected D; the viscosity is either
+    dynamic (mPa s) or kinematic with the density; without --finite-size the output is that of before."""
+    import numpy as np
+    fs = _finite_size()
+    rng = np.random.default_rng(0)
+    x = np.cumsum(rng.normal(0, np.sqrt(2*0.002*100.0), (2000, 3)), axis=0)
+    np.savetxt(tmp_path/'com.txt', np.column_stack([100.0*np.arange(len(x)), x]))
+    script = [sys.executable, os.path.join(EXAMPLES, 'cocomo', 'msd.py'), 'com.txt']
+    def run(arguments):
+        return subprocess.run(script + arguments, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    plain = run([])
+    assert plain.returncode == 0 and 'Finite-size' not in plain.stdout
+    box, eta = [10, 10, 25], fs.dynamic_viscosity(0.696, 993.3)
+    expected = fs.correction(box, 310, eta)*1e3                                       # nm^2/ns
+    for viscosity in (['--viscosity', '0.696', '--density', '993.3'], ['--dynamic-viscosity', '%.12g' % (eta/fs.MPA_S)]):
+        result = run(['--finite-size', '--box', '10', '10', '25', '--temperature', '310'] + viscosity)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.startswith(plain.stdout.rsplit('MSD written', 1)[0])        # the measured values first
+        lines = {line.split(' = ')[0]: line.split(' = ')[1] for line in result.stdout.splitlines() if ' = ' in line}
+        measured = np.array([float(v.rstrip(',')) for v in lines['D_x, D_y, D_z'].split()[:3]])
+        correction = np.array([float(v.rstrip(',')) for v in lines['Correction of D_x, D_y, D_z'].split()[:3]])
+        corrected = np.array([float(v.rstrip(',')) for v in lines['Corrected D_x, D_y, D_z'].split()[:3]])
+        assert np.allclose(correction, expected, rtol=1e-3)
+        assert np.allclose(corrected, measured + correction, rtol=1e-3)
+        assert float(lines['Corrected D'].split()[0]) == pytest.approx(corrected.mean(), rel=1e-3)
+    for arguments, message in ((['--finite-size', '--temperature', '310', '--dynamic-viscosity', '0.7'], '--box'),
+                               (['--finite-size', '--box', '10', '--dynamic-viscosity', '0.7'], '--temperature'),
+                               (['--finite-size', '--box', '10', '--temperature', '310'], 'viscosity'),
+                               (['--finite-size', '--box', '10', '--temperature', '310', '--viscosity', '0.7'],
+                                '--density'),
+                               (['--finite-size', '--box', '10', '10', '--temperature', '310', '--dynamic-viscosity',
+                                 '0.7'], 'one side or three')):
+        result = run(arguments)
+        assert result.returncode == 2 and message in result.stderr, (arguments, result.stderr)

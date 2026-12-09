@@ -69,6 +69,8 @@ Know these before using the plugin for a study:
 10. [Interpolation stencils, step by step](interpolation.md): how a particle
     between the nodes sees the fluid and pushes on it, the weights of the trilinear, three-point and Keys stencils
     written out in one and three dimensions, walls and open faces, which stencil to choose.
+11. [Diffusion in a finite periodic box](finite_size.md): the hydrodynamic finite-size correction of the diffusion
+    coefficients in a cubic or rectangular box, along each axis, with `examples/cocomo/msd.py --finite-size`.
 
 ## What works in this version
 

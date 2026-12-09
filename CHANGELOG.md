@@ -19,6 +19,18 @@ versions the API may still change.
 - A warning, which does not stop the run, when a chain of the starting structure may interact with its own periodic
   image: its extent along an axis, or its size, plus the cutoff of the model exceeds a side of the box
   (`examples/README.md`, Rectangular boxes).
+- The finite-size correction of the diffusion coefficients in a periodic box, cubic or rectangular, along each axis:
+  `examples/cocomo/finite_size.py` computes the coefficients $`C_\alpha = -6\pi\eta\,\Delta G_{\alpha\alpha}`$ of
+  the box, with $`\Delta G = \lim_{r\to 0}[G_\mathrm{PBC} - G_\infty]`$ the periodic Oseen tensor with zero mean
+  flow minus that of the infinite fluid, by Ewald summation with an analytic self term, and
+  $`D_{\alpha,\infty} = D_{\alpha,\mathrm{PBC}} + k_BT C_\alpha/(6\pi\eta)`$; in a cube
+  $`C = 2.837297/L`$ (Hasimoto; Yeh and Hummer). `msd.py --finite-size` prints the coefficients, the correction of
+  each component and the corrected values after the measured ones, which it does not replace; the viscosity is given
+  as `--dynamic-viscosity` (mPa s) or as `--viscosity` and `--density`. Without the option `msd.py` prints what it
+  printed before. Tests: the cubic constant, independence of the Ewald parameter and of the cutoffs, permutations
+  and scaling, the boxes of Busch and Paschek (2023, 2024; components that vanish and that are negative) within
+  $`10^{-9}`$ in $`\zeta_\alpha = C_\alpha L_\alpha`$, a second Ewald splitting and the isotropic sum of Yeh and
+  Hummer for the mean. New page of the user guide: [finite_size.md](docs/user_guide/finite_size.md).
 
 ## 0.6.8 (2026-12-03)
 
