@@ -42,7 +42,9 @@ The coefficients depend only on the shape of the box and scale as $`C_\alpha(\la
 [`examples/cocomo/finite_size.py`](../../examples/cocomo/finite_size.py) computes them by Ewald summation, with
 the analytic limit $`r\to 0`$ (no subtraction at a small distance), independently of the Ewald parameter. Its tests
 check the cubic constant, the boxes of Busch and Paschek (2023, 2024) within $`10^{-9}`$ in $`\zeta_\alpha`$, a second
-Ewald splitting and the isotropic sum of Yeh and Hummer for the mean of the three components.
+Ewald splitting and the isotropic sum of Yeh and Hummer for the mean of the three components. The agreement within
+$`10^{-9}`$ is verified for the boxes of those papers, with sides in ratios up to about 3, and the agreement between
+the two splittings up to 1:2:7; it is not guaranteed for much more elongated boxes.
 
 | Box (nm) | $`C_x`$, $`C_y`$, $`C_z`$ (1/nm) | correction of $`D_x`$, $`D_y`$, $`D_z`$ in water at 310 K, $`\eta`$ = 0.691 mPa s (nm²/ns) |
 |---|---|---|

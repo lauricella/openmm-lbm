@@ -30,7 +30,10 @@ versions the API may still change.
   printed before. Tests: the cubic constant, independence of the Ewald parameter and of the cutoffs, permutations
   and scaling, the boxes of Busch and Paschek (2023, 2024; components that vanish and that are negative) within
   $`10^{-9}`$ in $`\zeta_\alpha = C_\alpha L_\alpha`$, a second Ewald splitting and the isotropic sum of Yeh and
-  Hummer for the mean. New page of the user guide: [finite_size.md](docs/user_guide/finite_size.md).
+  Hummer for the mean; the accuracy is verified on those boxes, not for much more elongated ones. A temperature,
+  viscosity, density, Ewald parameter or edge of the sums that is not finite and positive is an error (the kinematic
+  viscosity and the density each before their product), and `msd.py` reports it before reading the trajectory. New
+  page of the user guide: [finite_size.md](docs/user_guide/finite_size.md).
 
 ### Tests
 - The coupling in a rectangular box, on every platform: `testRectangularBoxPermutation` (a box with three different

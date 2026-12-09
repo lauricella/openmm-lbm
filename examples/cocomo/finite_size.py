@@ -50,7 +50,9 @@ background term appears; the last term is the limit r -> 0 of the smoothed part 
 which avoids subtracting two large numbers at a small r.  The result does not depend on alpha.  The sums are
 computed in units of the cube root of the volume, so that the coefficients of boxes of the same shape scale as
 C_a(lambda L) = C_a(L)/lambda, and both sums run over spheres, cut where their terms fall below 1e-18 of the
-leading ones.
+leading ones.  The tests agree with the published coefficients of Busch and Paschek within 1e-9 in zeta_a = C_a L_a,
+for boxes with sides in ratios up to about 3, and with a second Ewald splitting within 1e-13 up to 1:2:7; for much
+more elongated boxes this accuracy has not been verified.
 
     import finite_size
     finite_size.coefficients([20, 20, 40])                  # C_x, C_y, C_z in 1/nm
@@ -69,6 +71,14 @@ DALTON_PER_KG = 6.02214076e26
 MPA_S = 1e-3*DALTON_PER_KG*1e-21                 # 1 mPa s in Da/(nm ps): 602.214...
 CUBIC = 2.8372974794806                         # xi of the cubic box, C L (Hasimoto; Busch and Paschek 2023)
 CUT = 6.5                                        # alpha n and k/(2 alpha) at the edge of the sums: exp(-42) < 1e-18
+
+
+def _positive(value, name):
+    """value as a float, if it is finite and positive; otherwise a ValueError that names it."""
+    value = float(value)
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError('%s must be finite and positive, not %g' % (name, value))
+    return value
 
 
 def _sides(box):
@@ -97,7 +107,8 @@ def reduced_coefficients(box, alpha=None, cut=CUT):
     depend on alpha, and cut only fixes the neglected terms (exp(-cut^2) relative)."""
     sides = _sides(box)
     sides = sides/np.prod(sides)**(1/3)           # volume 1
-    a = math.sqrt(math.pi) if alpha is None else float(alpha)
+    a = math.sqrt(math.pi) if alpha is None else _positive(alpha, 'the Ewald parameter alpha')
+    cut = _positive(cut, 'the edge of the Ewald sums, cut')
     n = _lattice(sides, cut/a)
     r = np.sqrt((n**2).sum(axis=1))
     erfc = np.array([math.erfc(a*x) for x in r])
@@ -119,12 +130,14 @@ def coefficients(box, alpha=None, cut=CUT):
 
 def dynamic_viscosity(kinematic, density):
     """eta = rho nu in Da/(nm ps), from the kinematic viscosity (nm^2/ps) and the density (kg/m^3)."""
+    kinematic = _positive(kinematic, 'the kinematic viscosity')
+    density = _positive(density, 'the density')
     return kinematic*density*DALTON_PER_KG*1e-27
 
 
 def correction(box, temperature, viscosity):
     """k_B T C_a/(6 pi eta) along x, y and z (nm^2/ps), to add to the diffusion coefficients measured in the box (nm,
     one side or three) at the temperature (K) in a fluid of dynamic viscosity eta (Da/(nm ps))."""
-    if not temperature > 0 or not viscosity > 0:
-        raise ValueError('the temperature and the viscosity must be positive')
+    temperature = _positive(temperature, 'the temperature')
+    viscosity = _positive(viscosity, 'the viscosity')
     return BOLTZMANN*temperature*coefficients(box)/(6*math.pi*viscosity)

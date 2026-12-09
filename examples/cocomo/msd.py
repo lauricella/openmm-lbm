@@ -75,6 +75,15 @@ def main():
             parser.error('--viscosity needs the density of the fluid, --density (kg/m^3)')
         if len(args.box) not in (1, 3):
             parser.error('--box takes one side or three sides (x y z), not %d values' % len(args.box))
+        if args.dynamic_viscosity is not None and not (np.isfinite(args.dynamic_viscosity) and
+                                                       args.dynamic_viscosity > 0):
+            parser.error('the dynamic viscosity must be finite and positive, not %g mPa s' % args.dynamic_viscosity)
+        try:                    # the box, the temperature and the viscosity, before reading the trajectory
+            eta = (args.dynamic_viscosity*finite_size.MPA_S if args.dynamic_viscosity is not None else
+                   finite_size.dynamic_viscosity(args.viscosity, args.density))
+            finite_size.correction(args.box, args.temperature, eta)
+        except ValueError as error:
+            parser.error(str(error))
     elif any(value is not None for value in (args.box, args.temperature, args.dynamic_viscosity, args.viscosity,
                                               args.density)):
         parser.error('--box, --temperature and the viscosity are used only with --finite-size')
@@ -103,8 +112,6 @@ def main():
     print('D = %.4g nm^2/ns = %.4g A^2/ns' % (slope/6*1e3, slope/6*1e5))
     print('D_x, D_y, D_z = %.4g, %.4g, %.4g nm^2/ns' % tuple(s/2*1e3 for s in slopes))
     if args.finite_size:
-        eta = (args.dynamic_viscosity*finite_size.MPA_S if args.dynamic_viscosity is not None else
-               finite_size.dynamic_viscosity(args.viscosity, args.density))
         sides = np.array(args.box if len(args.box) == 3 else 3*args.box)
         coefficients = finite_size.coefficients(sides)
         added = finite_size.correction(sides, args.temperature, eta)*1e3                  # nm^2/ns

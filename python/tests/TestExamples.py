@@ -1639,7 +1639,9 @@ def test_finite_size_coefficients():
 def test_finite_size_units():
     """finite_size.py: the correction k_B T C/(6 pi eta) in nm^2/ps against the formula of Yeh and Hummer in SI
     units, for water at 310 K (eta = rho nu = 993.3 kg/m^3 x 0.696e-6 m^2/s) in a cubic box of 10 nm; 1 mPa s in
-    Da/(nm ps); errors for a box with two sides or a viscosity that is not positive."""
+    Da/(nm ps); errors for a box with two sides, and for a temperature, a viscosity, a density, an Ewald parameter or
+    an edge of the sums that is not finite and positive, the kinematic viscosity and the density checked each before
+    their product."""
     import math
     import numpy as np
     fs = _finite_size()
@@ -1652,6 +1654,23 @@ def test_finite_size_units():
         fs.coefficients((10, 10))
     with pytest.raises(ValueError):
         fs.correction(10, 310, 0)
+    for bad in (math.inf, -math.inf, math.nan, 0.0, -1.0):
+        with pytest.raises(ValueError, match='temperature'):
+            fs.correction(10, bad, eta)
+        with pytest.raises(ValueError, match='the viscosity'):
+            fs.correction(10, 310, bad)
+        with pytest.raises(ValueError, match='kinematic viscosity'):
+            fs.dynamic_viscosity(bad, 993.3)
+        with pytest.raises(ValueError, match='density'):
+            fs.dynamic_viscosity(0.696, bad)
+        with pytest.raises(ValueError, match='alpha'):
+            fs.reduced_coefficients(10, alpha=bad)
+        with pytest.raises(ValueError, match='cut'):
+            fs.coefficients(10, cut=bad)
+        with pytest.raises(ValueError, match='box'):
+            fs.coefficients((10, bad, 10))
+    with pytest.raises(ValueError, match='kinematic viscosity'):
+        fs.dynamic_viscosity(-0.696, -993.3)                  # a positive product of two negative values
 
 
 def test_msd_finite_size(tmp_path):
@@ -1687,6 +1706,20 @@ def test_msd_finite_size(tmp_path):
                                (['--finite-size', '--box', '10', '--temperature', '310', '--viscosity', '0.7'],
                                 '--density'),
                                (['--finite-size', '--box', '10', '10', '--temperature', '310', '--dynamic-viscosity',
-                                 '0.7'], 'one side or three')):
+                                 '0.7'], 'one side or three'),
+                               (['--finite-size', '--box', '10', '-10', '10', '--temperature', '310',
+                                 '--dynamic-viscosity', '0.7'], 'finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', 'inf', '--dynamic-viscosity', '0.7'],
+                                'the temperature must be finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', 'nan', '--dynamic-viscosity', '0.7'],
+                                'the temperature must be finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', '310', '--dynamic-viscosity', 'nan'],
+                                'the dynamic viscosity must be finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', '310', '--dynamic-viscosity', '-0.7'],
+                                'the dynamic viscosity must be finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', '310', '--viscosity', '-0.696',
+                                 '--density', '-993.3'], 'the kinematic viscosity must be finite and positive'),
+                               (['--finite-size', '--box', '10', '--temperature', '310', '--viscosity', '0.696',
+                                 '--density', 'inf'], 'the density must be finite and positive')):
         result = run(arguments)
         assert result.returncode == 2 and message in result.stderr, (arguments, result.stderr)
