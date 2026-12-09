@@ -650,6 +650,80 @@ void testVelocitySpectrum(Platform& platform, Vec3 u0, Vec3 g) {
     delete system;
 }
 
+/**
+ * Equilibrium in a rectangular box with three different sides, 6 x 8 x 10 nodes: a fluctuating fluid at 300 K with 50
+ * coupled particles (centred drag, friction 5/ps).  The fluctuations of equilibrium are isotropic, while the
+ * mobility of a particle in such a box is not (examples/cocomo/finite_size.py): the momentum of the nodes has the
+ * variance rho kT along each axis, and the particles the temperature T along each axis, from their half-step
+ * velocities, with no axis different from the others and no drift between the first and the second half of the
+ * run; the mass of the fluid is conserved.  The trajectories are not compared with those of a permuted box: the
+ * random numbers belong to the indices of nodes and particles, which a permutation changes.  300 samples 0.1 ps
+ * apart; the velocity of a particle decorrelates in about 1/friction = 0.2 ps, so the 15000 values of a component
+ * give its temperature within about 2% (one standard deviation), and the tolerances, 8% on a component and 10% on the
+ * ratio of two components or of the two halves of the run, are 4 standard deviations.  The fluid has 480 nodes per
+ * sample and the 5% of testFluctuationsEquilibrium().
+ */
+void testRectangularBoxEquilibrium(Platform& platform) {
+    int grid[3] = {6, 8, 10}, numNodes = grid[0]*grid[1]*grid[2], numParticles = 50;
+    int numWarmup = 500, numSamples = 300, interval = 10;
+    double temperature = 300.0, friction = 5.0;
+    System* system = new System();
+    system->setDefaultPeriodicBoxVectors(Vec3(grid[0]*fluidDx, 0, 0), Vec3(0, grid[1]*fluidDx, 0),
+                                         Vec3(0, 0, grid[2]*fluidDx));
+    LBMForce* force = new LBMForce();
+    force->setGridSize(grid[0], grid[1], grid[2]);
+    force->setFluidDensity(fluidDensity);
+    force->setKinematicViscosity((0.8-0.5)/3.0*fluidDx*fluidDx/fluidDt);
+    force->setFluidMomentumRemovalFrequency(0);
+    force->setFriction(friction);
+    force->setTemperature(temperature);
+    force->setFluidFluctuations(true);
+    force->setDragScheme(LBMForce::Centered);
+    force->setRandomNumberSeed(17);
+    vector<Vec3> positions(numParticles);
+    for (int i = 0; i < numParticles; i++) {
+        system->addParticle(couplingMass);
+        force->addParticle(i);
+        positions[i] = Vec3(fmod(0.37*i, 3.0), fmod(0.53*i+0.1, 4.0), fmod(0.71*i+0.2, 5.0));
+    }
+    system->addForce(force);
+    VerletIntegrator integrator(fluidDt);
+    Context context(*system, integrator, platform);
+    context.setPositions(positions);
+    integrator.step(numWarmup);
+    double kT = latticeKT(temperature);
+    Vec3 fluid, particles[2];
+    vector<double> state;
+    for (int sample = 0; sample < numSamples; sample++) {
+        integrator.step(interval);
+        force->getFluidState(context, state);
+        for (int node = 0; node < numNodes; node++) {
+            double modes[19];
+            nodeModes(state, node, modes);
+            for (int k = 0; k < 3; k++)
+                fluid[k] += modes[k+1]*modes[k+1];
+        }
+        vector<Vec3> v = context.getState(State::Velocities).getVelocities();
+        for (int i = 0; i < numParticles; i++)
+            for (int k = 0; k < 3; k++)
+                particles[2*sample/numSamples][k] += couplingMass*v[i][k]*v[i][k];
+    }
+    double mass;
+    Vec3 momentum;
+    totalMoments(state, mass, momentum);
+    ASSERT_EQUAL_TOL((double) numNodes, mass, getFluidTolerance(platform, 1e-13, 1e-5));
+    Vec3 component;
+    for (int k = 0; k < 3; k++) {
+        ASSERT_EQUAL_TOL(1.0, fluid[k]/((double) numSamples*numNodes*kT), 0.05);
+        component[k] = (particles[0][k] + particles[1][k])/(numSamples*numParticles*BOLTZ);
+        ASSERT_EQUAL_TOL(temperature, component[k], 0.08);
+        ASSERT_EQUAL_TOL(1.0, particles[1][k]/particles[0][k], 0.1);
+    }
+    for (int k = 0; k < 3; k++)
+        ASSERT_EQUAL_TOL(1.0, component[k]/component[(k+1)%3], 0.1);
+    delete system;
+}
+
 void runFluctuationTests(Platform& platform) {
     testFluctuationBasis();
     testFluctuationsSingleNode(platform, 1.0);
@@ -673,4 +747,5 @@ void runFluctuationTests(Platform& platform) {
     testDensityFaceWithFluctuations(platform);
     testFluctuationDragWarning(platform);
     testBoundaryNoiseWarning(platform);
+    testRectangularBoxEquilibrium(platform);
 }

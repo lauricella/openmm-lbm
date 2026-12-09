@@ -32,6 +32,13 @@ versions the API may still change.
   $`10^{-9}`$ in $`\zeta_\alpha = C_\alpha L_\alpha`$, a second Ewald splitting and the isotropic sum of Yeh and
   Hummer for the mean. New page of the user guide: [finite_size.md](docs/user_guide/finite_size.md).
 
+### Tests
+- The coupling in a rectangular box, on every platform: `testRectangularBoxPermutation` (a box with three different
+  sides and the same box with its axes permuted cyclically, particles near the faces, four stencils, both drags),
+  `testRectangularBoxReplica` (a cube and its periodic replica along each axis) and `testRectangularBoxEquilibrium`
+  (equipartition of a fluctuating fluid and of coupled particles along each axis of a 6 x 8 x 10 box); see
+  docs/validation.md. The C++ code of the plugin is unchanged.
+
 ## 0.6.8 (2026-12-03)
 
 The examples of the coarse-grained models of proteins, COCOMO2 and OPEP8: the OPEP8 model apart from its run, the

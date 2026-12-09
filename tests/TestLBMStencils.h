@@ -8,13 +8,15 @@
 /**
  * Tests of the interpolation stencils of the coupling (docs/theory.md, section 9): the weights of the kernels, a
  * linear velocity field interpolated exactly, the nearest node recovered at a node, the conservation of momentum with
- * overlapping stencils and walls, open faces, the invariance under a translation by one node, and the errors.  The
+ * overlapping stencils and walls, open faces, the invariance under a translation by one node, under a permutation of
+ * the axes of a rectangular box and under a periodic replica of the box, and the errors.  The
  * tests with a Context run on every platform, except the statistical test of the temperature (Reference platform; the
  * domain decomposition with a stencil is tested by python/tests/mpi_decomposition.py).  Include after
  * TestLBMCoupling.h and call runStencilTests().
  */
 
 #include "internal/LBMStencils.h"
+#include "openmm/CustomExternalForce.h"
 #include <functional>
 
 const LBMForce::InterpolationStencil allStencils[] = {LBMForce::Trilinear, LBMForce::ThreePoint, LBMForce::Keys};
@@ -541,6 +543,192 @@ void testStencilTranslation(Platform& platform) {
 }
 
 /**
+ * A System for the tests of the rectangular box: particles of mass couplingMass, each pulled by a constant force,
+ * coupled with the given drag and stencil to a fluid at rest of grid[0] x grid[1] x grid[2] cubic cells of side
+ * fluidDx (tau = 0.8, friction 10/ps), with the removal of the fluid momentum at every step, as in the examples, and
+ * at zero temperature, so that the run is deterministic.  The LBMForce is the last force, as the centred drag
+ * requires.
+ */
+System* createRectangularSystem(LBMForce*& force, const int grid[3], const vector<Vec3>& forces,
+                                LBMForce::DragScheme drag, LBMForce::InterpolationStencil stencil) {
+    System* system = new System();
+    system->setDefaultPeriodicBoxVectors(Vec3(grid[0]*fluidDx, 0, 0), Vec3(0, grid[1]*fluidDx, 0),
+                                         Vec3(0, 0, grid[2]*fluidDx));
+    CustomExternalForce* pull = new CustomExternalForce("-fx*x-fy*y-fz*z");
+    pull->addPerParticleParameter("fx");
+    pull->addPerParticleParameter("fy");
+    pull->addPerParticleParameter("fz");
+    for (int i = 0; i < (int) forces.size(); i++) {
+        system->addParticle(couplingMass);
+        pull->addParticle(i, {forces[i][0], forces[i][1], forces[i][2]});
+    }
+    system->addForce(pull);
+    force = new LBMForce();
+    force->setGridSize(grid[0], grid[1], grid[2]);
+    force->setFluidDensity(fluidDensity);
+    force->setKinematicViscosity((0.8-0.5)/3.0*fluidDx*fluidDx/fluidDt);
+    force->setFluidMomentumRemovalFrequency(1);
+    force->setFriction(10.0);
+    force->setTemperature(0.0);
+    force->setDragScheme(drag);
+    force->setInterpolationStencil(stencil);
+    for (int i = 0; i < (int) forces.size(); i++)
+        force->addParticle(i);
+    system->addForce(force);
+    return system;
+}
+
+/** Positions, velocities, total momentum (particles and fluid) and fluid fields at the end of a run. */
+struct RectangularRun {
+    vector<Vec3> positions, velocities, fluidVelocity;
+    vector<double> density;
+    Vec3 momentum;
+};
+
+RectangularRun runRectangular(Platform& platform, const int grid[3], const vector<Vec3>& positions,
+                              const vector<Vec3>& velocities, const vector<Vec3>& forces, LBMForce::DragScheme drag,
+                              LBMForce::InterpolationStencil stencil, int numSteps) {
+    LBMForce* force;
+    System* system = createRectangularSystem(force, grid, forces, drag, stencil);
+    VerletIntegrator integrator(fluidDt);
+    Context context(*system, integrator, platform);
+    context.setPositions(positions);
+    context.setVelocities(velocities);
+    integrator.step(numSteps);
+    RectangularRun run;
+    State state = context.getState(State::Positions | State::Velocities);
+    run.positions = state.getPositions();
+    run.velocities = state.getVelocities();
+    force->getFluidFields(context, run.density, run.fluidVelocity);
+    run.momentum = totalMomentum(context, force);
+    delete system;
+    return run;
+}
+
+/**
+ * Tolerance of the comparisons between runs that differ only in the order of their floating-point operations (the
+ * axes permuted, the box replicated).  On the Reference platform and in double precision the runs agree to the
+ * rounding of doubles, a few 1e-16 per step, well within 1e-10.  In single and mixed precision the forces, and in
+ * single precision the fluid, are rounded to floats, 6e-8 relative; over the 40 steps of a test the differences add up
+ * to about 40 times that, 2.4e-6, and the tolerance is 1e-5.
+ */
+double getRearrangementTolerance(Platform& platform) {
+    if (platform.getName() == "Reference" || platform.getPropertyDefaultValue("Precision") == "double")
+        return 1e-10;
+    return 1e-5;
+}
+
+const LBMForce::InterpolationStencil everyStencil[] = {LBMForce::NearestNode, LBMForce::Trilinear,
+                                                       LBMForce::ThreePoint, LBMForce::Keys};
+
+/**
+ * A rectangular box with three different sides, 6 x 8 x 10 nodes of 0.5 nm, and the same box with its axes
+ * permuted cyclically, 8 x 10 x 6 nodes, x' = y, y' = z, z' = x, with the positions, velocities and forces of the
+ * particles permuted in the same way: the two runs are the same physical system, and after 40 steps the positions,
+ * velocities, total momentum and fluid fields of one are those of the other with the axes permuted back.  Some
+ * particles sit within 0.05 nm of a face of the box or just outside it, so that their stencils wrap around the
+ * periodic boundaries, and two are 0.3 nm apart, so that their stencils share nodes (with the centred drag they are
+ * solved together); every stencil, with the explicit and the centred drag.  The test fails if the code mixes the sizes
+ * of the axes anywhere, in the wrapping of a position, in the index of a node or in the stencil.
+ */
+void testRectangularBoxPermutation(Platform& platform) {
+    int grid[3] = {6, 8, 10};
+    int permutedGrid[3] = {grid[1], grid[2], grid[0]};
+    auto permute = [](Vec3 v) { return Vec3(v[1], v[2], v[0]); };
+    vector<Vec3> positions = {Vec3(0.02, 3.97, 2.5), Vec3(2.98, 0.03, 4.96), Vec3(1.4, 2.1, -0.03),
+                              Vec3(1.7, 2.1, 0.01), Vec3(2.2, 1.1, 3.3)};
+    vector<Vec3> velocities = {Vec3(0.5, -0.2, 0.3), Vec3(-0.4, 0.1, 0.2), Vec3(0.2, -0.5, 0.1), Vec3(0.3, 0.4, -0.6),
+                               Vec3(-0.1, 0.2, 0.5)};
+    vector<Vec3> forces = {Vec3(20, -10, 5), Vec3(-15, 25, 10), Vec3(5, 5, -30), Vec3(0, -20, 15), Vec3(10, 0, 0)};
+    vector<Vec3> permutedPositions, permutedVelocities, permutedForces;
+    for (int i = 0; i < (int) positions.size(); i++) {
+        permutedPositions.push_back(permute(positions[i]));
+        permutedVelocities.push_back(permute(velocities[i]));
+        permutedForces.push_back(permute(forces[i]));
+    }
+    double tolerance = getRearrangementTolerance(platform);
+    for (LBMForce::DragScheme drag : {LBMForce::Explicit, LBMForce::Centered})
+        for (LBMForce::InterpolationStencil stencil : everyStencil) {
+            RectangularRun a = runRectangular(platform, grid, positions, velocities, forces, drag, stencil, 40);
+            RectangularRun b = runRectangular(platform, permutedGrid, permutedPositions, permutedVelocities,
+                                              permutedForces, drag, stencil, 40);
+            for (int i = 0; i < (int) positions.size(); i++) {
+                ASSERT_EQUAL_VEC(permute(a.positions[i]), b.positions[i], tolerance);
+                ASSERT_EQUAL_VEC(permute(a.velocities[i]), b.velocities[i], tolerance);
+            }
+            ASSERT_EQUAL_VEC(permute(a.momentum), b.momentum, tolerance);
+            double scale = 0.0;
+            for (const Vec3& u : a.fluidVelocity)
+                scale = max(scale, sqrt(u.dot(u)));
+            for (int k = 0; k < grid[2]; k++)
+                for (int j = 0; j < grid[1]; j++)
+                    for (int i = 0; i < grid[0]; i++) {
+                        int node = i + grid[0]*(j + grid[1]*k);
+                        int permutedNode = j + permutedGrid[0]*(k + permutedGrid[1]*i);
+                        ASSERT_EQUAL_TOL(a.density[node], b.density[permutedNode], tolerance);
+                        Vec3 difference = permute(a.fluidVelocity[node]) - b.fluidVelocity[permutedNode];
+                        ASSERT(sqrt(difference.dot(difference)) <= tolerance*scale);
+                    }
+        }
+}
+
+/**
+ * A cubic box of 6^3 nodes and its periodic replica along each axis in turn, a box of 12 x 6 x 6, 6 x 12 x 6 or
+ * 6 x 6 x 12 nodes with a second copy of every particle one side of the cube further along that axis: the replica is
+ * the same periodic system, so after 40 steps both copies follow the run of the cube, the fluid of the replica is
+ * the fluid of the cube repeated, and its total momentum is twice that of the cube.  The removal of the fluid momentum
+ * at every step acts on twice the fluid with twice the momentum, and the conjugate gradients of the centred drag stop
+ * on residuals relative to their right-hand sides, summed over the particles, both the same for the two copies; every
+ * stencil, with the explicit and the centred drag, and particles near the faces of the cube and sharing nodes.
+ */
+void testRectangularBoxReplica(Platform& platform) {
+    int n = 6;
+    int cube[3] = {n, n, n};
+    double side = n*fluidDx;
+    vector<Vec3> positions = {Vec3(0.02, 2.97, 1.5), Vec3(2.98, 0.03, 0.96), Vec3(1.4, 1.1, -0.03),
+                              Vec3(1.7, 1.1, 0.01)};
+    vector<Vec3> velocities = {Vec3(0.5, -0.2, 0.3), Vec3(-0.4, 0.1, 0.2), Vec3(0.2, -0.5, 0.1), Vec3(0.3, 0.4, -0.6)};
+    vector<Vec3> forces = {Vec3(20, -10, 5), Vec3(-15, 25, 10), Vec3(5, 5, -30), Vec3(0, -20, 15)};
+    int numParticles = positions.size();
+    double tolerance = getRearrangementTolerance(platform);
+    for (LBMForce::DragScheme drag : {LBMForce::Explicit, LBMForce::Centered})
+        for (LBMForce::InterpolationStencil stencil : everyStencil) {
+            RectangularRun original = runRectangular(platform, cube, positions, velocities, forces, drag, stencil, 40);
+            for (int axis = 0; axis < 3; axis++) {
+                int grid[3] = {n, n, n};
+                grid[axis] = 2*n;
+                Vec3 shift;
+                shift[axis] = side;
+                vector<Vec3> x = positions, v = velocities, f = forces;
+                for (int i = 0; i < numParticles; i++) {
+                    x.push_back(positions[i] + shift);
+                    v.push_back(velocities[i]);
+                    f.push_back(forces[i]);
+                }
+                RectangularRun replica = runRectangular(platform, grid, x, v, f, drag, stencil, 40);
+                for (int i = 0; i < numParticles; i++) {
+                    ASSERT_EQUAL_VEC(original.positions[i], replica.positions[i], tolerance);
+                    ASSERT_EQUAL_VEC(original.positions[i] + shift, replica.positions[i+numParticles], tolerance);
+                    ASSERT_EQUAL_VEC(original.velocities[i], replica.velocities[i], tolerance);
+                    ASSERT_EQUAL_VEC(original.velocities[i], replica.velocities[i+numParticles], tolerance);
+                }
+                ASSERT_EQUAL_VEC(original.momentum*2.0, replica.momentum, tolerance);
+                double scale = 0.0;
+                for (const Vec3& u : original.fluidVelocity)
+                    scale = max(scale, sqrt(u.dot(u)));
+                for (int k = 0; k < grid[2]; k++)
+                    for (int j = 0; j < grid[1]; j++)
+                        for (int i = 0; i < grid[0]; i++) {
+                            int node = i + grid[0]*(j + grid[1]*k), cubeNode = i%n + n*(j%n + n*(k%n));
+                            ASSERT_EQUAL_TOL(original.density[cubeNode], replica.density[node], tolerance);
+                            Vec3 difference = original.fluidVelocity[cubeNode] - replica.fluidVelocity[node];
+                            ASSERT(sqrt(difference.dot(difference)) <= tolerance*scale);
+                        }
+            }
+        }
+}
+
+/**
  * The stencil is fixed when a Context is created and must match the checkpoints; an unknown stencil stops with an
  * error, and open faces are accepted.
  */
@@ -721,6 +909,8 @@ void runStencilTests(Platform& platform) {
     testStencilMomentumConservation(platform, LBMForce::Centered);
     testCenteredStencilSolve(platform);
     testStencilTranslation(platform);
+    testRectangularBoxPermutation(platform);
+    testRectangularBoxReplica(platform);
     testStencilWarnings(platform);
     if (platform.getName() != "Reference")
         return;

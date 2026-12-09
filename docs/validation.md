@@ -234,6 +234,18 @@ platform: coupled particles) also runs the three stencils with both drags, witho
   open faces along $`z`$, one particle 0.3 lattice spacings from the first node and one between node 7 and the end of
   the box.
 - `testStencilTranslation`: particles and fluid moved by one node along each axis move the run by one node, to 1e-12.
+- `testRectangularBoxPermutation`: a box with three different sides, 6 x 8 x 10 nodes, and the same box with its
+  axes permuted cyclically (8 x 10 x 6 nodes, positions, velocities and constant forces of five particles permuted
+  likewise; some particles within 0.05 nm of a face or just outside it, two sharing nodes), at zero temperature with
+  the removal of the fluid momentum at every step: after 40 steps positions, velocities, total momentum, density and
+  velocity of every node agree with the axes permuted back, for the four stencils and both drags, to 1e-10 on the
+  Reference platform and in double precision (bit for bit on the Reference platform) and 1e-5 in single and mixed
+  precision (40 steps of float rounding). The test fails if a size of the lattice is used for another axis.
+- `testRectangularBoxReplica`: a cube of 6^3 nodes and its periodic replica along each axis (12 x 6 x 6, 6 x 12 x 6,
+  6 x 6 x 12 nodes, a second copy of every particle one side further): both copies follow the run of the cube, the
+  fluid of the replica is that of the cube repeated and its momentum twice; the removal of the momentum and the
+  stopping rule of the conjugate gradients of the centred drag (residuals relative to the right-hand sides, summed
+  over the particles) are the same for the cube and the replica. Same tolerances.
 - `testStencilErrors`: a different stencil in `updateParametersInContext()` or in a checkpoint and an unknown stencil
   stop with an error; open faces are accepted.
 - `testStencilWarnings`: with the explicit drag at $`\tau = 1.75`$ the warning on the self-mobility is printed with the
@@ -553,6 +565,7 @@ section 7); $`T`$ = 300 K, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ = 0.01 ps and the
 | Parameters | `updateParametersInContext()` changes the temperature and refuses to switch the fluctuations; a checkpoint is refused by a Context with the fluctuations switched differently | exceptions |
 | `Density` faces (`testDensityFaceWithFluctuations`, version 0.5.0) | with fluid fluctuations a `Density` face is refused when the Context is created, on each axis, as `XMin`, `YMax` or `ZMin`, at 300 K and at zero temperature, next to a `Velocity` or a `DensityVelocity` face; the same lattices without fluctuations, or with a `DensityVelocity` face in its place, run; in Python `test_density_face_with_fluctuations` | exceptions |
 | Warning | with fluid fluctuations a warning is printed only for the explicit drag with the Euler-Maruyama (EM) scheme at $`T > 0`$, with the estimate $`\text{friction}\cdot\Delta t\,m/(2m_c)`$ of the heaviest coupled particle | exact |
+| Rectangular box (`testRectangularBoxEquilibrium`) | a fluctuating fluid at 300 K in 6 x 8 x 10 nodes with 50 particles (centred drag, friction 5/ps): the momentum of the nodes has the variance $`\rho k_BT`$ along each axis, the particles the temperature T along each axis from their half-step velocities, with no axis different from the others and no drift between the two halves of the run, and the mass of the fluid is conserved. The fluctuations of equilibrium are isotropic, while the mobility in such a box is not (`examples/cocomo/finite_size.py`) | 5% (fluid), 8% (a component), 10% (ratios), about 4 standard deviations |
 | Boundary warning (`testBoundaryNoiseWarning`, version 0.5.0) | with fluid fluctuations a warning is printed at $`\tau = 0.55`$ with regularized walls and with `DensityVelocity` faces, and not at $`\tau = 1`$, nor with bounce-back walls or `Velocity` faces, nor without fluctuations | exact |
 
 **Measured** (OpenMM 8.6.1 and 8.3.1; Reference, and CUDA and OpenCL on an NVIDIA A100 in the three precisions): all
