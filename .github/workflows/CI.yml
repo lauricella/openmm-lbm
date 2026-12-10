@@ -159,10 +159,14 @@ jobs:
           set -eo pipefail
           mkdir -p mpi_work
           cd mpi_work
-          for d in "2 1 1" "1 2 2" "2 2 2"; do
-            set -- $d
-            mpirun -n $(($1*$2*$3)) python ../python/tests/mpi_decomposition.py $d 2>&1 | tee out.txt
-            if grep -q FAILED out.txt; then exit 1; fi
+          # The default lattice (8 x 6 x 6) and a lattice with three different sides (8 x 10 x 12), divided along x,
+          # along y and z, and along all three.
+          for grid in "" "--grid 8 10 12"; do
+            for d in "2 1 1" "1 2 2" "2 2 2"; do
+              set -- $d
+              mpirun -n $(($1*$2*$3)) python ../python/tests/mpi_decomposition.py $d $grid 2>&1 | tee out.txt
+              if grep -q FAILED out.txt; then exit 1; fi
+            done
           done
           mpirun -n 4 python ../python/tests/mpi_decomposition.py 2 2 1 OpenCL 2>&1 | tee out.txt
           if grep -q FAILED out.txt; then exit 1; fi

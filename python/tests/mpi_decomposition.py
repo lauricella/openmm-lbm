@@ -9,10 +9,15 @@ decomposition).  It needs the plugin built with MPI (-DOPENMM_LBM_MPI=ON) and ru
 collect it:
 
     mpirun -n 4 python mpi_decomposition.py 2 2 1 [OpenCL] [--platform CUDA --precision double --devices 4]
+        [--grid NX NY NZ]
 
-By default it runs on the Reference platform.  With --platform the cases run on that platform and precision, against
-one domain on the same platform (each rank on device local rank % devices with --devices; on CUDA and HIP with
-DeterministicForces, which the decomposition with coupled particles needs).
+By default it runs on the Reference platform, on a lattice of 8 x 6 x 6 nodes of 0.5 nm.  With --grid the lattice has
+NX x NY x NZ nodes of 0.5 nm, for example 8 x 10 x 12, a box with three different sides; the solid nodes are placed
+in the same way (the plane y = 0 and a block of 2 x 2 x 2 nodes at the centre of the lattice), and the coupled
+particles are placed from the borders of the blocks of the decomposition (below), so that their stencils reach
+across the borders along every divided axis and across the periodic boundaries.  With --platform the cases run on
+that platform and precision, against one domain on the same platform (each rank on device local rank % devices with
+--devices; on CUDA and HIP with DeterministicForces, which the decomposition with coupled particles needs).
 
 Every rank runs each case twice in the same process, with one domain (no communication) and with px*py*pz domains,
 and compares with the single domain: the state of the fluid nodes of its domain (getFluidState(), getLocalDomain()),
@@ -27,7 +32,10 @@ OpenCL.  Last, the checkpoint files and the VTK files written by all the ranks w
 mpi_decomposition_files of the working directory: a run continued from a checkpoint with the same decomposition, with
 another one and with one domain, and VTK files against those of one domain.  The particle cases run also with the
 interpolation stencils (explicit and centred drag, without and with open faces, Trilinear, ThreePoint and Keys), and
-the fluctuating case with Keys.
+the fluctuating case with Keys.  For each particle case rank 0 also prints what it exercises (borders_...): along each
+divided axis, the particles coupled to nodes of two blocks at the start and at the end of the run and those whose
+nearest node moved to another block, and the particles whose stencil reaches across or that crossed the periodic
+boundaries; with a stencil, a divided axis whose borders no particle reaches is a failure.
 A line with FAILED marks a failure."""
 import hashlib
 import os
@@ -46,6 +54,16 @@ for name in ('--platform', '--precision', '--devices'):
         i = args.index(name)
         options[name] = args[i+1]
         del args[i:i+2]
+DEFAULT_GRID = (8, 6, 6)
+N = DEFAULT_GRID
+if '--grid' in args:
+    i = args.index('--grid')
+    N = tuple(int(a) for a in args[i+1:i+4])
+    del args[i:i+4]
+    if len(N) != 3 or min(N) < 4:
+        raise ValueError('--grid takes three numbers of nodes, each at least 4')
+SPACING = 0.5
+BOX = tuple(SPACING*n for n in N)
 px, py, pz = (int(a) for a in args[0:3])
 other_platform = args[3] if len(args) > 3 else None
 PLATFORM = options.get('--platform', 'Reference')
@@ -57,9 +75,16 @@ if PLATFORM != 'Reference':
         PROPERTIES['DeviceIndex'] = str(openmmlbm.mpiLocalRank() % int(options['--devices']))
     if PLATFORM in ('CUDA', 'HIP'):
         PROPERTIES['DeterministicForces'] = 'true'
-N = (8, 6, 6)
 
 DENSITY, VELOCITY = unit.dalton/unit.nanometer**3, unit.nanometer/unit.picosecond
+
+def solid_nodes():
+    # The solid plane y = 0 and a block of 2 x 2 x 2 nodes at the centre of the lattice, across the borders of the
+    # blocks along the axes divided in two.
+    nx, ny, nz = N
+    cx, cy, cz = (n//2 for n in N)
+    return sorted(set([i + nx*ny*k for k in range(nz) for i in range(nx)] +
+                      [i + nx*(j + ny*k) for k in (cz - 1, cz) for j in (cy - 1, cy) for i in (cx - 1, cx)]))
 
 def block(domain, pad=0):
     # The slices [k, j, i] of the domain of the rank in an array of the lattice, padded by pad nodes on every side.
@@ -80,7 +105,7 @@ def arrays(fields):
 def run(case, decomposition, steps=60, density_halo=True, velocity_halo=True, platform='Reference', properties={},
         checkpoint=False):
     system = mm.System()
-    system.setDefaultPeriodicBoxVectors(mm.Vec3(4, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3))
+    system.setDefaultPeriodicBoxVectors(mm.Vec3(BOX[0], 0, 0), mm.Vec3(0, BOX[1], 0), mm.Vec3(0, 0, BOX[2]))
     system.addParticle(1.0)
     force = LBMForce()
     force.setGridSize(*N)
@@ -94,9 +119,7 @@ def run(case, decomposition, steps=60, density_halo=True, velocity_halo=True, pl
         force.setRandomNumberSeed(1234)
     solid = []
     if case in ('bounceback', 'regularized', 'faces', 'dvfaces', 'fluctuating'):
-        nx, ny, nz = N
-        solid = sorted(set([i + nx*ny*k for k in range(nz) for i in range(nx)] +
-                           [i + nx*(j + ny*k) for k in (2, 3) for j in (2, 3) for i in (3, 4)]))
+        solid = solid_nodes()
         force.setSolidNodes(solid)
     if case in ('regularized', 'faces', 'dvfaces'):
         force.setWallScheme(LBMForce.Regularized)
@@ -177,10 +200,78 @@ POSITIONS = [(1.70, 0.40, 0.30), (1.70, 2.00, 1.30), (0.05, 2.90, 2.95), (3.20, 
 VELOCITIES = [(1.5, 0.3, -2.0), (-1.0, 0.5, 0.2), (-0.8, 1.0, 0.6), (0.4, -0.6, 0.9), (0.0, 0.0, -1.5),
               (0.3, 0.2, -0.4), (-0.2, -0.3, 0.5)]
 
+def plane(axis, periodic=False):
+    # A plane (nm) between two nodes along axis: the first border between blocks of the decomposition, or with periodic
+    # the border across the periodic boundary (between the last node and node 0, which along an axis divided in two
+    # separates the same two blocks); along an axis that is not divided, the plane before node n//4, away from the
+    # solid nodes.
+    n, p = N[axis], (px, py, pz)[axis]
+    node = 0 if periodic and p > 1 else (n//p if p > 1 else n//4)
+    return (node - 0.5)*SPACING
+
+if N != DEFAULT_GRID:
+    # Particles placed from the borders of the blocks.  Around the corner A of the planes of the borders (along x and z
+    # the periodic border when the axis is divided in two, so that A is not inside the solid block at the centre of the
+    # lattice; along y always the border inside the lattice, since the plane y = 0 is solid): 0 below A along each axis,
+    # 1, 5 and 6 above A, sharing the node of A; 2 crossing the periodic boundaries into the solid plane y = 0, as
+    # with the default lattice; 3 near the wall y = 0; 4 at the periodic boundary along z; 7 at the borders inside the
+    # lattice along x and z.  The velocities move them across the borders.
+    ax, ay, az = plane(0, periodic=(px == 2)), plane(1), plane(2, periodic=(pz == 2))
+    POSITIONS = [(ax - 0.15, ay - 0.10, az - 0.20), (ax + 0.12, ay + 0.15, az + 0.08),
+                 (0.05, BOX[1] - 0.10, BOX[2] - 0.05), (BOX[0] - 0.80, 0.80, az + 0.05), (ax + 0.30, ay - 0.30, 0.20),
+                 (ax + 0.20, ay + 0.20, az + 0.14), (ax + 0.05, ay + 0.05, az + 0.21),
+                 (plane(0) - 0.10, (N[1]//4 - 0.5)*SPACING + 0.10, plane(2) + 0.10)]
+    POSITIONS = [tuple(x % b for x, b in zip(position, BOX)) for position in POSITIONS]
+    VELOCITIES = VELOCITIES + [(0.7, -0.4, -0.9)]
+    # Every particle but 2 starts at a fluid node.
+    solid = set(solid_nodes())
+    for i, position in enumerate(POSITIONS):
+        node = [int(np.floor(x/SPACING + 0.5)) % n for x, n in zip(position, N)]
+        if i != 2 and node[0] + N[0]*(node[1] + N[1]*node[2]) in solid:
+            raise ValueError('with the lattice %s and the decomposition %s particle %d starts at a solid node'
+                             % (N, (px, py, pz), i))
+
+def block_index(axis, node):
+    # The block of the decomposition that holds a node (of any integer index, wrapped periodically) along axis.
+    n, p = N[axis], (px, py, pz)[axis]
+    node %= n
+    return max(c for c in range(p) if n*c//p <= node)
+
+def stencil_reach(position, axis, stencil, open_axis):
+    # The nodes along axis that the stencil of a particle at position reaches (lbmCoupling.cc, stencilFirst()), and the
+    # node that owns its coupling: the nearest one, or along an axis with open faces the node of the stencil owner.
+    s = position/SPACING
+    first, width = {'': (int(np.floor(s + 0.5)), 1), 'Trilinear': (int(np.floor(s)), 2),
+                    'ThreePoint': (int(np.floor(s + 0.5)) - 1, 3), 'Keys': (int(np.floor(s)) - 1, 4)}[stencil]
+    nodes = list(range(first, first + width))
+    if open_axis:
+        n = N[axis]
+        nodes = [min(max(i, 0), n - 1) for i in nodes]
+    return nodes
+
+def borders_crossed(case, start, end):
+    # For each axis divided among the ranks: the particles whose coupling reaches nodes of two blocks at the start and
+    # at the end of the run, and those whose nearest node moved to another block; along every axis, the particles whose
+    # stencil reaches across the periodic boundary and those that crossed a face of the box.
+    _, _, stencil = case.partition('_')
+    open_x = case.startswith('faces') or case.startswith('openfaces')
+    counts = {}
+    for axis in range(3):
+        reach = [[stencil_reach(x[axis], axis, stencil, open_x and axis == 0) for x in positions]
+                 for positions in (start, end)]
+        across = [sum(len(set(block_index(axis, i) for i in nodes)) > 1 for nodes in r) for r in reach]
+        nearest = [[block_index(axis, int(np.floor(x[axis]/SPACING + 0.5))) for x in positions]
+                   for positions in (start, end)]
+        moved = sum(a != b for a, b in zip(*nearest))
+        wrapped = sum(any(i < 0 or i >= N[axis] for i in nodes) for r in reach for nodes in r)
+        faces = sum(np.floor(a[axis]/BOX[axis]) != np.floor(b[axis]/BOX[axis]) for a, b in zip(start, end))
+        counts[axis] = (across[0], across[1], moved, wrapped, faces)
+    return counts
+
 def particle_context(case, decomposition, platform='Reference', thermostat=False, check=True, properties={}, halo=False,
                      simulation=False):
     system = mm.System()
-    system.setDefaultPeriodicBoxVectors(mm.Vec3(4, 0, 0), mm.Vec3(0, 3, 0), mm.Vec3(0, 0, 3))
+    system.setDefaultPeriodicBoxVectors(mm.Vec3(BOX[0], 0, 0), mm.Vec3(0, BOX[1], 0), mm.Vec3(0, 0, BOX[2]))
     field = mm.CustomExternalForce('-3*x+2*y-z')
     pair = mm.CustomNonbondedForce('50*(1-r)^2')
     pair.setNonbondedMethod(mm.CustomNonbondedForce.CutoffPeriodic)
@@ -211,9 +302,7 @@ def particle_context(case, decomposition, platform='Reference', thermostat=False
         force.setRandomNumberSeed(1234)
     else:
         force.setTemperature(0.0)
-    nx, ny, nz = N
-    solid = sorted(set([i + nx*ny*k for k in range(nz) for i in range(nx)] +
-                       [i + nx*(j + ny*k) for k in (2, 3) for j in (2, 3) for i in (3, 4)]))
+    solid = solid_nodes()
     force.setSolidNodes(solid)
     if case in ('centered', 'faces', 'openfaces'):
         force.setWallScheme(LBMForce.Regularized)
@@ -266,9 +355,9 @@ def expect_error(name, text, case='explicit', **options):
     print('rank %d/%d %s %-12s %s' % (rank, size, (px, py, pz), name, message), flush=True)
 
 # Without a body force the force on the walls is a small difference between the pressure forces on the two sides of
-# the solid plane y = 0, each about rho c_s^2 times its area (6.0e6 kJ/mol/nm here); the ranks add the momenta in
-# another order, so it agrees to the rounding of those.
-PRESSURE_FORCE = 602.214*(0.5/0.01)**2/3*4*3
+# the solid plane y = 0, each about rho c_s^2 times its area (6.0e6 kJ/mol/nm with the default lattice); the ranks add
+# the momenta in another order, so it agrees to the rounding of those.
+PRESSURE_FORCE = 602.214*(0.5/0.01)**2/3*BOX[0]*BOX[2]
 
 def verdict(diff):
     return 'bitwise identical' if diff == 0 else 'max difference %.1e' % diff
@@ -283,7 +372,8 @@ for case in ('periodic', 'bounceback', 'regularized', 'faces', 'dvfaces', 'remov
     # The slots of solid nodes only hold what the fluid nodes pushed into them in the last streaming, on the rank of
     # each fluid node: they are not part of the state of the fluid.
     fluid = fluid_of_block(single['solid'], split['domain'])
-    diff = np.abs(split['state'][:, fluid] - state_of_block(single['state'], split['domain'])[:, fluid]).max()
+    # initial=0: a block may hold only solid nodes (the plane y = 0 with 1 x 4 x 1 on the default lattice).
+    diff = np.abs(split['state'][:, fluid] - state_of_block(single['state'], split['domain'])[:, fluid]).max(initial=0)
     if rank == 0:
         everywhere = np.ones(np.prod(N), dtype=bool)
         everywhere[single['solid']] = False
@@ -344,7 +434,7 @@ for case in ['explicit', 'centered', 'faces'] + STENCIL_CASES:
     single, wall1, solid, particles1, _ = run_particles(case, (1, 1, 1), **ON)
     split, wall2, _, particles2, domain = run_particles(case, (px, py, pz), **ON)
     fluid = fluid_of_block(solid, domain)
-    diff = np.abs(split[:, fluid] - state_of_block(single, domain)[:, fluid]).max()
+    diff = np.abs(split[:, fluid] - state_of_block(single, domain)[:, fluid]).max(initial=0)
     pdiff = np.abs(particles2 - particles1).max()
     absdiff = np.abs(wall2 - wall1).max()
     ok = diff == 0 and pdiff == 0 and absdiff < (1e-6 if single_precision else 1e-12)*PRESSURE_FORCE
@@ -354,6 +444,19 @@ for case in ['explicit', 'centered', 'faces'] + STENCIL_CASES:
                                 'bitwise identical' if pdiff == 0 else 'max difference %.1e' % pdiff,
                                 np.abs(wall1).max(), absdiff, absdiff/PRESSURE_FORCE, '' if ok else '  FAILED'),
           flush=True)
+    # What the case exercises: with a stencil, along every divided axis some particle must couple to nodes of two blocks
+    # at the start or at the end of the run.
+    if rank == 0:
+        counts = borders_crossed(case, POSITIONS, particles1[:len(POSITIONS)])
+        divided = [a for a in range(3) if (px, py, pz)[a] > 1]
+        ok = '_' not in case or all(counts[a][0] + counts[a][1] > 0 for a in divided)
+        print('rank %d/%d %s borders_%-21s %s; periodic boundaries: reached by %s, crossed by %s (particles)%s'
+              % (rank, size, (px, py, pz), case,
+                 ', '.join('%s: coupled across the borders %d at the start, %d at the end, %d changed block'
+                           % (('x', 'y', 'z')[a], counts[a][0], counts[a][1], counts[a][2]) for a in divided) or
+                 'one block', ' '.join('%s %d' % (('x', 'y', 'z')[a], counts[a][3]) for a in range(3)),
+                 ' '.join('%s %d' % (('x', 'y', 'z')[a], counts[a][4]) for a in range(3)), '' if ok else '  FAILED'),
+              flush=True)
 
 # With the fluctuating fluid the ranks draw different random numbers, so the run differs from that of one domain; the
 # copies of the particles must stay identical (the plugin compares them every 10 steps here, and the hash printed by
@@ -406,7 +509,10 @@ def started(case, decomposition):
     context.setVelocities([mm.Vec3(*v) for v in VELOCITIES])
     return context, integrator, force, solid
 
-others = [d for d in ((size, 1, 1), (1, size, 1), (1, 1, size)) if d != (px, py, pz)][:1] + [(1, 1, 1)]
+# Another decomposition into as many domains along one axis, the first that the lattice allows (8 x 1 x 1 on the
+# default lattice cannot continue with 1 x 8 x 1), and one domain.
+others = [d for d in ((size, 1, 1), (1, size, 1), (1, 1, size)) if d != (px, py, pz) and
+          all(p <= n for p, n in zip(d, N))][:1] + [(1, 1, 1)]
 for case in ('centered', 'faces', 'thermal'):
     path = '%s/%s_%d%d%d.chk' % (FILES, case, px, py, pz)
     context, integrator, force, solid = started(case, (px, py, pz))

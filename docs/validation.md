@@ -999,6 +999,22 @@ and a block of 8 solid nodes with bounce-back walls, with regularized walls, and
 along x (a `Velocity` inlet and a `Density` outlet; `faces`); the same walls with `DensityVelocity` faces along x and z
 mixed with the other types, so that the edges take every rule (`dvfaces`, version 0.5.0); periodic with the removal of
 the fluid momentum every third step.
+
+**Lattice with three different sides** (`--grid NX NY NZ`). The same cases run on another lattice of
+nodes of 0.5 nm: `--grid 8 10 12` is a box of 4 x 5 x 6 nm, whose sides are divided among 2, 4 or 8 ranks into blocks
+of different sizes (10 nodes in 4 blocks: 2, 3, 2, 3), with the solid plane $`j = 0`$ and the block of 8 solid nodes at
+the centre of the lattice, across the borders of the blocks of the axes divided in two. The coupled particles are
+placed from the borders of the blocks of the decomposition given on the command line rather than at fixed positions:
+around the corner of the borders, below and above it (three sharing a node), at the periodic boundaries (one crossing
+them into the solid plane, as with the default lattice), near the wall and at the borders inside the lattice along x
+and z; along x and z an axis divided in two takes the border across the periodic boundary, which separates the same two
+blocks, so that the corner is not inside the solid block, and the script stops if a particle other than the one sent
+into the wall would start at a solid node. For every particle case rank 0 prints what the case exercises
+(`borders_...`): along each divided axis, how many particles are coupled to nodes of two blocks at the start and at the
+end of the run and how many changed block, and how many stencils reach across the periodic boundaries; with a stencil,
+a divided axis whose borders no particle reaches is a failure. The default lattice, $`8 \times 6 \times 6`$, keeps its
+cases and its particles; only the `borders_...` lines are new.
+
 Run with Open MPI 4.1.6 on one node, plugin built with `-DOPENMM_LBM_MPI=ON`, OpenMM 8.6.1, decompositions
 $`2 \times 1 \times 1`$, $`1 \times 2 \times 1`$, $`1 \times 1 \times 2`$, $`2 \times 2 \times 1`$,
 $`4 \times 1 \times 1`$, $`1 \times 2 \times 2`$ and $`2 \times 2 \times 2`$:

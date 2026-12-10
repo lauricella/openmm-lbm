@@ -41,6 +41,12 @@ versions the API may still change.
   `testRectangularBoxReplica` (a cube and its periodic replica along each axis) and `testRectangularBoxEquilibrium`
   (equipartition of a fluctuating fluid and of coupled particles along each axis of a 6 x 8 x 10 box); see
   docs/validation.md. The C++ code of the plugin is unchanged.
+- `python/tests/mpi_decomposition.py --grid NX NY NZ`: the domain decomposition on a lattice with three different
+  sides, for example 8 x 10 x 12 nodes, with the solid nodes placed as on the default lattice and the coupled particles
+  placed from the borders of the blocks, so that their stencils reach across the borders of every divided axis and
+  across the periodic boundaries; for each particle case the script prints which borders the coupling reaches, and a
+  divided axis that no stencil reaches is a failure. The default lattice, 8 x 6 x 6, runs as before. The CI runs both
+  lattices on the CPU with 2, 4 and 8 ranks.
 
 ## 0.6.8 (2026-12-03)
 
