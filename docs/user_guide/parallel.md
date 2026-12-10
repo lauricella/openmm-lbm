@@ -213,6 +213,19 @@ per rank (the one next to its GPU) or all four with `UCX_PROTO_ENABLE=n` were up
 variables of its loader, such as `OCL_ICD_VENDORS`. The variable `OPENMM_LBM_DEVICE_MPI=0` makes the populations go
 through the host also within a node, for example if the MPI library fails with the memory of the GPUs.
 
+**Where the ranks write their files.** With the decomposition, the checkpoints (`LBMCheckpointReporter`,
+`saveCheckpointFile()`, `loadCheckpointFile()`) and the VTK files of the fluid are one file written or read by all the
+ranks together, with MPI-IO. On one node any file system will do, and the local disk of the node is the fastest; copy
+the files elsewhere at the end of the job. On several nodes every rank must see the same file: a file system shared
+by the nodes, on which the POSIX locks of MPI-IO work. Open MPI's MPI-IO (OMPIO) locks the file with `fcntl()` when it
+is on NFS. With an NFS server that refuses concurrent locks, ranks may wait in `fcntl()` forever, without an error
+message. The job then stops only at its time limit, and only `kill -9` stops the processes, which are in the state
+`D` (`ps -o stat,wchan`). We have seen this on one NFS server, also with MPI-IO alone, without the plugin. Before long
+runs on several nodes on an NFS file system, run a short decomposed run that writes and loads a checkpoint, or ask
+the administrators whether concurrent POSIX locks work there. Turning off the locks of OMPIO
+(`OMPI_MCA_fs_ufs_lock_algorithm=1`) is safe on one node only: between nodes, two NFS clients that write different
+parts of the same page can overwrite each other.
+
 ## Measuring the speed
 
 `devtools/benchmark_decomposition.py` times the fluid on any decomposition, with or without coupled particles, on

@@ -60,6 +60,14 @@ versions the API may still change.
   that stops early, loses a rank or hangs until a timeout prints no FAILED. The CI runs each decomposition under a
   timeout and checks its log with it, instead of looking for FAILED only.
 
+### Documentation
+- Running on several GPUs: the checkpoints and the VTK files of the fluid are written by all the ranks with MPI-IO;
+  on one node the local disk will do, on several nodes they need a file system shared by the nodes on which the POSIX
+  locks of MPI-IO work. With an NFS server that refuses concurrent locks the ranks may wait in `fcntl()` forever; turning
+  off the locks of Open MPI's MPI-IO is safe on one node only. A troubleshooting entry for a run that hangs there.
+- docs/validation.md: the decomposition on GPUs with both lattices on one node with four GPUs and on two nodes with
+  four GPUs each, and the GPU tests without MPI with OpenMM 8.3.1 and 8.6.1.
+
 ## 0.6.8 (2026-12-03)
 
 The examples of the coarse-grained models of proteins, COCOMO2 and OPEP8: the OPEP8 model apart from its run, the

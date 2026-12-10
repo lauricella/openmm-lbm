@@ -122,6 +122,11 @@ and VTK files of the fluid, in the same order. A reporter that makes such a call
 the temperature, must be on every rank, with its file only on rank 0 (`os.devnull` on the others); see
 [running on several GPUs](parallel.md).
 
+**A decomposed run hangs while it writes or loads a checkpoint or a VTK file, with no error.** If the ranks are in
+the state `D` in `fcntl()` (`ps -o stat,wchan`), the file is on an NFS file system that refuses the concurrent
+POSIX locks taken by Open MPI's MPI-IO. Write the files on the local disk of the node (one node), or on a shared file
+system where the locks work (several nodes); see [where the ranks write their files](parallel.md#launching).
+
 **The fluid does not move under a body force.** The momentum of the fluid is removed at every step by
 default. Call `setFluidMomentumRemovalFrequency(0)` for flows driven by `setBodyAcceleration()`.
 

@@ -1013,7 +1013,26 @@ into the wall would start at a solid node. For every particle case rank 0 prints
 (`borders_...`): along each divided axis, how many particles are coupled to nodes of two blocks at the start and at the
 end of the run and how many changed block, and how many stencils reach across the periodic boundaries; with a stencil,
 a divided axis whose borders no particle reaches is a failure. The default lattice, $`8 \times 6 \times 6`$, keeps its
-cases and its particles; only the `borders_...` lines are new.
+cases and its particles; only the `borders_...` lines are new. Runs on one node with four A30 GPUs (Open MPI 4.1.6 with
+UCX 1.15, OpenMM 8.6.1, working directory on the local disk of the node), on both lattices: the Reference platform with
+$`4 \times 1 \times 1`$, $`1 \times 4 \times 1`$, $`1 \times 1 \times 4`$, $`2 \times 2 \times 1`$, $`1 \times 2 \times 2`$,
+$`2 \times 2 \times 2`$, $`8 \times 1 \times 1`$, $`4 \times 2 \times 1`$ and $`1 \times 2 \times 4`$, and with rank 0 on
+the Reference platform and the others on OpenCL with $`2 \times 2 \times 1`$; CUDA and OpenCL in single, mixed and
+double precision with $`4 \times 1 \times 1`$, $`1 \times 4 \times 1`$ and $`1 \times 1 \times 4`$ (one rank per GPU)
+and with $`2 \times 2 \times 2`$ (eight ranks on four GPUs) in double precision, on the lattice of
+$`8 \times 10 \times 12`$ nodes also in mixed and single precision. All passed (exit code 0, no `FAILED` line, every
+expected line on every rank). On the lattice of $`8 \times 10 \times 12`$ nodes every stencil coupled particles to nodes
+of two blocks along every divided axis in every run (at least 2 particles, at the start and at the end together, along
+$`x`$, where two of the cases have open faces). On two nodes with four A30 GPUs each (8 ranks, one rank per GPU, the populations between the nodes through the
+host and over InfiniBand; working directory on an NFS file system shared by the nodes, with the POSIX locks of MPI-IO
+on), on both lattices: CUDA in double precision with $`2 \times 2 \times 2`$, $`8 \times 1 \times 1`$ and
+$`1 \times 2 \times 4`$, in mixed and in single precision with $`4 \times 2 \times 1`$, OpenCL in double precision
+with $`2 \times 2 \times 2`$, in mixed precision with $`1 \times 2 \times 4`$ and in single precision with
+$`4 \times 2 \times 1`$ (16 runs). All passed in the same way; the checkpoints and the VTK files written with
+MPI-IO are those checked by the script (restored runs and files identical to one domain). With the same version,
+the GPU tests without MPI passed with OpenMM 8.3.1 and 8.6.1 on an NVIDIA A30: the C++ tests of the Reference
+platform, of serialization and of CUDA and OpenCL in single, mixed and double precision, and the Python tests (247
+passed, 30 skipped: HIP).
 
 Run with Open MPI 4.1.6 on one node, plugin built with `-DOPENMM_LBM_MPI=ON`, OpenMM 8.6.1, decompositions
 $`2 \times 1 \times 1`$, $`1 \times 2 \times 1`$, $`1 \times 1 \times 2`$, $`2 \times 2 \times 1`$,
