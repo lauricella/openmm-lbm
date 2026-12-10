@@ -26,7 +26,7 @@ openmm-lbm follows the structure of the OpenMM example plugin
 | `tests/TestLBMCentered.h` | tests of the centred drag, `runCenteredTests()`, which also runs the coupling tests that do not depend on the drag with the centred one, on every platform |
 | `tests/TestLBMFluctuations.h` | tests of the fluctuating fluid, `runFluctuationTests()`, on every platform |
 | `tests/TestLBMStencils.h` | tests of the interpolation stencils, `runStencilTests()`, on every platform (a few on the Reference platform only) |
-| `devtools/`, `.github/workflows/CI.yml` | continuous integration and its conda environments; `devtools/check_user_guide.py` runs the Python blocks of `docs/user_guide/` and checks their output |
+| `devtools/`, `.github/workflows/CI.yml` | continuous integration and its conda environments; `devtools/check_user_guide.py` runs the Python blocks of `docs/user_guide/` and checks their output; `devtools/check_mpi_decomposition.py` checks that a run of `python/tests/mpi_decomposition.py` has passed (exit code, `FAILED` lines, every line of every rank) |
 
 ## Libraries
 

@@ -159,17 +159,22 @@ jobs:
           set -eo pipefail
           mkdir -p mpi_work
           cd mpi_work
+          # A run passes if mpirun exits with code 0 within the timeout, no line has FAILED and every rank has printed
+          # all its lines: a run that stops early prints no FAILED (devtools/check_mpi_decomposition.py).
+          decomposition() {
+            local rc=0
+            timeout 1800 mpirun -n $(($1*$2*$3)) python ../python/tests/mpi_decomposition.py "$@" 2>&1 | tee out.txt \
+              || rc=$?
+            python ../devtools/check_mpi_decomposition.py out.txt ${rc} "$@"
+          }
           # The default lattice (8 x 6 x 6) and a lattice with three different sides (8 x 10 x 12), divided along x,
           # along y and z, and along all three.
           for grid in "" "--grid 8 10 12"; do
             for d in "2 1 1" "1 2 2" "2 2 2"; do
-              set -- $d
-              mpirun -n $(($1*$2*$3)) python ../python/tests/mpi_decomposition.py $d $grid 2>&1 | tee out.txt
-              if grep -q FAILED out.txt; then exit 1; fi
+              decomposition $d $grid
             done
           done
-          mpirun -n 4 python ../python/tests/mpi_decomposition.py 2 2 1 OpenCL 2>&1 | tee out.txt
-          if grep -q FAILED out.txt; then exit 1; fi
+          decomposition 2 2 1 OpenCL
           # An exception on one rank must stop both ranks (a non-zero exit code), not leave them waiting (124).
           rc=0
           timeout 300 mpirun -n 2 python ../python/tests/mpi_abort.py || rc=$?

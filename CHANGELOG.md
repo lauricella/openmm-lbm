@@ -55,6 +55,10 @@ versions the API may still change.
   particle outside the box at the checkpoint may continue with a difference in the last bit of its position (seen on
   CUDA and OpenCL with 2 x 2 x 2 domains of the 8 x 10 x 12 lattice; OpenMM alone does the same). A run continued with
   the same decomposition is still compared with the uninterrupted one.
+- `devtools/check_mpi_decomposition.py`: a run of `python/tests/mpi_decomposition.py` passes only if `mpirun` exited
+  with code 0, no line has FAILED and every rank printed every line that the script prints with those arguments; a run
+  that stops early, loses a rank or hangs until a timeout prints no FAILED. The CI runs each decomposition under a
+  timeout and checks its log with it, instead of looking for FAILED only.
 
 ## 0.6.8 (2026-12-03)
 
