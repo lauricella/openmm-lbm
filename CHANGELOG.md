@@ -3,7 +3,14 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## Unreleased
+## 0.6.9 (2026-12-10)
+
+Rectangular boxes in the examples of the coarse-grained models of proteins, the finite-size correction of the
+diffusion coefficients in a periodic box, cubic or rectangular, tests of the coupling in a rectangular box and of the
+domain decomposition on a lattice with three different sides, a stricter check of the decomposition runs, and where
+the ranks of a run on several GPUs write their files. The library of the plugin, its C++ code and its Python wrapper,
+is that of version 0.6.8: the results of the plugin are the same, and the new C++ code is in the tests. With a cubic
+box the scripts give the runs of 0.6.8, file by file.
 
 ### Examples
 - Rectangular boxes in `cocomo/diffusion.py`, `cocomo/kick.py` and `opep/main.py`: `--box L` for a cubic box, as

@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "openmm-lbm: lattice Boltzmann fluid plugin for OpenMM"
-version: 0.6.8
-date-released: 2026-12-03
+version: 0.6.9
+date-released: 2026-12-10
 license: MIT
 authors:
   - given-names: Luis Enrique
