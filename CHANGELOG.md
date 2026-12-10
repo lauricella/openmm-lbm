@@ -3,6 +3,26 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
+## Unreleased
+
+### Documentation
+- `examples/README.md` describes every option of the examples. The options common to the simulation scripts now
+  include the time step (`--dt`), the lattice spacing (`--spacing`), the friction (`--friction`) and the steps between
+  reports (`--report`, `--interval`), with their defaults. With each example come its own options: `--velocity` and
+  `--mass` of `particle/kick.py`, `--cells` and `--velocity` of `particle/thermal.py`, `--flow` and `--cells` of
+  `particle/uniform_flow.py`, `--amplitude` of `fluid/initial_state.py`, `--no-fluid-fluctuations` of
+  `cocomo/shear.py` and `cocomo/poiseuille.py`, `--max-lag` and `--fit` of `cocomo/msd.py`, `--probe`, `--points` and
+  `--list` of `cocomo/surface.py`, and a new section on `plot.py`.
+- The reusable functions of the examples:
+  - the functions of the box in `cocomo2.py` and `opep8.py`: `box_sides()`, `lattice_nodes()`, `box_vectors()`,
+    `box_text()`, `grid_text()` and `periodic_image_warnings()`;
+  - the other functions of the scripts: `read_residues()`, `check_one_per_residue()`, `warn_mapping()`,
+    `restraint_summary()` and `reference_summary()`, and `energies()` and `amino_acid()` of `opep8.py`;
+  - in `docs/user_guide/finite_size.md`, the functions of `finite_size.py`: `coefficients()`,
+    `reduced_coefficients()`, `dynamic_viscosity()` and `correction()`.
+- `CONTRIBUTING.md`: before every release, before the version commit and the tag, the documentation is checked
+  against the API and the options of the examples.
+
 ## 0.6.9 (2026-12-10)
 
 Rectangular boxes in the examples of the coarse-grained models of proteins, the finite-size correction of the

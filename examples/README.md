@@ -17,6 +17,7 @@ the [tutorial](../docs/user_guide/tutorial.md), which goes through these example
 | [cocomo/shear.py](cocomo/shear.py) | SOD1 in a double Couette flow between two open faces moving in opposite directions: drift, rotation, profile of the fluid | 60 x 60 x 100 nodes, 1e6 steps (10 ns) | 11 min on an NVIDIA A30 | 20 s with `--box 10 10 --height 12 --steps 1000` |
 | [cocomo/poiseuille.py](cocomo/poiseuille.py) | SOD1 in a Poiseuille flow, a channel between two walls driven by a uniform acceleration: drift, rotation, profile of the fluid | 60 x 60 x 100 nodes, 1e6 steps (10 ns) | - | 22 s with `--box 10 10 --height 12 --steps 1000` |
 | [cocomo/msd.py](cocomo/msd.py) | mean square displacement and diffusion coefficient of the centre of mass | - | - | seconds |
+| [plot.py](plot.py) | two columns of the text files of the examples, as a PNG image ([plot.py](#plotpy)) | - | - | seconds |
 | [cocomo/surface.py](cocomo/surface.py) | solvent accessible surface of each residue of an all-atom structure, the input of the exposure scaling | - | - | 2 s (159 residues) |
 | [opep/main.py](opep/main.py), model in [opep/opep8.py](opep/opep8.py) | a protein with the OPEP8 model (one particle per residue, folded domains and disordered regions) in the fluid, from an all-atom or a coarse-grained PDB file | $`40^3`$ nodes, 1000 steps | - | 28 s (SOD1, 110 particles) |
 
@@ -47,6 +48,26 @@ The output files are written in the current directory. Options common to the sim
 - `--viscosity NU`: kinematic viscosity in nm²/ps, in physical units. The plugin converts it to the relaxation time
   $`\tau = 3\nu\Delta t/\Delta x^2 + \tfrac12`$ of the lattice with the lattice spacing and the time step, and the
   script prints $`\tau`$ ([relaxation time](../docs/user_guide/lattice.md#relaxation-time)).
+- `--dt DT`: time step in ps, of the integrator and of the lattice of the fluid, which advances once per step
+  ([time step](../docs/user_guide/lattice.md#time-step)). Default 0.01 (10 fs, the step of the coarse-grained models)
+  in `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py`, `fluid/initial_state.py` and both
+  presets of `particle/kick.py`; 0.001 in `particle/thermal.py` and `particle/uniform_flow.py`; in
+  `cocomo/diffusion.py` that of the preset (0.01, and 0.002 for `rlp`). At a given viscosity the relaxation time
+  changes with the time step, $`\tau = 3\nu\Delta t/\Delta x^2 + \tfrac12`$, and the script prints it; with the
+  explicit drag $`\text{friction}\times\Delta t`$ must stay below 1, and with a fluctuating fluid $`k_BT`$ in lattice
+  units grows as $`\Delta t^2`$ and must stay below the validated limit
+  ([relaxation time](../docs/user_guide/lattice.md#relaxation-time)).
+- `--spacing DX`: lattice spacing in nm, the side of the cubic cells of the fluid, in every simulation script.
+  Default 0.5 in `cocomo/diffusion.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py` and
+  `fluid/initial_state.py`; 0.3 in `cocomo/kick.py`, `particle/thermal.py` and `particle/uniform_flow.py`; in
+  `particle/kick.py` that of the preset (0.3, and 0.5 for `alanine`). With the fluid each side of the box must be a
+  whole number of spacings ([rectangular boxes](#rectangular-boxes)).
+- `--friction G`: friction of the coupling in 1/ps (`setFriction()`), and with `--no-lb` (`particle/kick.py`,
+  `cocomo/diffusion.py`, `cocomo/kick.py`, `opep/main.py`) that of OpenMM's Langevin integrator. Default 10 in
+  `particle/kick.py`, `particle/uniform_flow.py`, `cocomo/kick.py` and `opep/main.py`; 0.1 in `particle/thermal.py`;
+  30 in `cocomo/shear.py` and `cocomo/poiseuille.py`; in `cocomo/diffusion.py` that of the preset (10 for `sod1`, 30
+  for `sod1-g30`, 5 for `smoke`, 100 for `rlp`). See the
+  [quick recipe](../docs/user_guide/lattice.md#quick-recipe) for its range.
 - `--stencil NearestNode|Trilinear|ThreePoint|Keys`: interpolation stencil of the coupling (default `NearestNode`;
   see [interpolation stencils](../docs/user_guide/interpolation.md)), in the COCOMO2 and OPEP8 scripts
   (`cocomo/diffusion.py`, `cocomo/kick.py`, `cocomo/shear.py`, `cocomo/poiseuille.py`, `opep/main.py`). With a
@@ -81,7 +102,13 @@ The output files are written in the current directory. Options common to the sim
   scheme `NVE`). The default is 0 in the kick and uniform-flow examples and in `fluid/initial_state.py`, 300 K in
   `particle/thermal.py`, 298 K in `cocomo/diffusion.py`, `cocomo/shear.py` and `cocomo/poiseuille.py`, and 310 K in
   `opep/main.py`.
-- `--steps N`: number of steps. Every other parameter has an option too: see `--help`.
+- `--steps N`: number of steps.
+- `--report N`: steps between reports, in `cocomo/diffusion.py` (the lines of the log and of the text files and the
+  frames of the trajectory; default that of the preset), `cocomo/shear.py` and `cocomo/poiseuille.py` (default
+  1000) and `opep/main.py` (default 100). `--interval N` is the same for the printed table of
+  `particle/uniform_flow.py` (default 50) and `fluid/initial_state.py` (default 100).
+
+The options of a single example are described with it below; `--help` lists all of them with their defaults.
 
 ## The examples
 
@@ -98,6 +125,10 @@ default: drag only, no random force).
 - With `--temperature 300` the bead also receives the random force of the coupling: its velocity decays to thermal
   fluctuations around zero.
 - `--preset alanine` uses a bead with the mass of an alanine residue in a lattice of 0.5 nm.
+- `--velocity` sets $`v_0`$ along $`x`$ in nm/ps (9 with the default preset, 15 with `alanine`), and `--mass` the mass
+  of the bead in Da (71.079 with `alanine`; the default bead has the mass of 5 lattice cells of fluid,
+  $`5\rho\Delta x^3`$). `--nodes`, `--spacing`, `--dt`, `--friction`, `--viscosity`, `--density` and `--steps`
+  replace those of the preset.
 
 The output file `kick_bead_lb_on.txt` (or `_lb_off`) has one line per step: time, velocity (vx, vy, vz,
 |v|) and position. Plot the speed against time on a logarithmic scale to see the difference between
@@ -113,6 +144,8 @@ beads is written at every step in `thermal_temperature.txt` by the reporter of t
 
 - The default friction is small, 0.1/ps, so one bead needs about 10 ps to thermalize and its
   temperature fluctuates strongly. Use `--steps 200000` or more beads for a stable mean.
+- `--cells N` gives the mass of the bead in lattice cells of fluid, $`N\rho\Delta x^3`$ (default 5), and
+  `--velocity` its initial velocity along $`x`$ in nm/ps (default $`\sqrt{k_BT/m}`$).
 - `--removal N` removes the momentum of the fluid every N steps (default 0, never).
 - `--seed S` fixes the random numbers: with the same seed, a run on the same platform is repeated
   exactly.
@@ -122,12 +155,17 @@ beads is written at every step in `thermal_temperature.txt` by the reporter of t
 The fluid starts with a uniform velocity of 0.09 nm/ps and a bead of one lattice cell at rest, at zero temperature (no
 random force). The table printed every 50 steps shows the bead reaching the velocity of the fluid, the total momentum of
 bead and fluid (conserved to rounding, below 1e-13), and the kinetic energies. The total kinetic energy decreases: the
-drag and the viscosity dissipate it (see [docs/theory.md](../docs/theory.md), section 2).
+drag and the viscosity dissipate it (see [docs/theory.md](../docs/theory.md), section 2). `--flow U` sets the initial
+velocity of the fluid along $`x`$ in nm/ps (default 0.09), `--cells N` the mass of the bead in lattice cells of fluid
+(default 1), `--friction` its friction (default 10/ps) and `--interval N` the steps between lines of the table
+(default 50).
 
 ### fluid/initial_state.py
 
 The fluid starts from a shear wave, $`u_x = U\sin(2\pi y/L)`$, built with `setFluidState()` from the D3Q19
-equilibrium; the script prints its amplitude next to the decay $`U\exp(-\nu k^2 t)`$ of a Newtonian fluid.
+equilibrium; the script prints its amplitude next to the decay $`U\exp(-\nu k^2 t)`$ of a Newtonian fluid, every
+`--interval` steps (default 100). `--amplitude U` sets $`U`$ in nm/ps (default 0.05), and `--spacing` the lattice
+spacing (default 0.5 nm).
 `--save state.npz` writes the fluid state and the time at the end, and `--load state.npz` starts a new run from
 them: two runs of 500 steps give exactly the run of 1000 steps. The function `equilibrium_deviation()` can be reused
 to start the fluid from any density and velocity field. With `--temperature 298` the fluid has thermal fluctuations:
@@ -168,6 +206,10 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   wrapped into the box), which `msd.py` reads. `msd.py --finite-size` also gives the diffusion coefficients
   corrected for the size of the periodic box, cubic or rectangular, from the hydrodynamic interactions with the
   periodic images ([finite_size.md](../docs/user_guide/finite_size.md)); the measured values are printed first.
+- **`msd.py`** averages the mean square displacement over all time origins, for lag times up to `--max-lag` times the
+  length of the run (default 0.1), writes it to `<input>.msd` (lag time in ps, total, x, y, z in nm²) and fits
+  $`\mathrm{MSD} = 6Dt + c`$, and each component $`2D_\alpha t + c`$, between the fractions `--fit FROM TO` of the
+  largest lag time (default 0.1 0.9). It prints the lag times of the fit with the coefficients.
 - **Temperature.** `<prefix>_temperature.txt` (step, time in ps, temperature in K) is written by the reporter of the
   plugin, `openmmlbm.LBMTemperatureReporter`, which gives the right temperature for the drag scheme
   ([theory.md](../docs/theory.md), section 2, Which velocity has the right temperature); with `--no-lb` by OpenMM. The
@@ -209,7 +251,7 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
 ### cocomo/kick.py
 
 The kick experiment of [particle/kick.py](particle/kick.py) with a protein: every bead starts at
-9 nm/ps along x, at zero temperature by default. `--preset peptide` kicks the flexible peptide GRGDSPYS (8 beads),
+9 nm/ps along x (`--velocity`), at zero temperature by default. `--preset peptide` kicks the flexible peptide GRGDSPYS (8 beads),
 `--preset ubiquitin` ubiquitin (76 beads) held folded by an elastic network over the whole chain, `--preset sod1`
 the SOD1 of `diffusion.py`, with the same structure, exposure and elastic network (`--domain` and `--enm-domain`
 work as in `diffusion.py`). The output has the velocity and position of the centre of mass and the radius of
@@ -264,6 +306,11 @@ python $EX/cocomo/shear.py --velocity 0.5 --steps 1000000 --output shear
   a hydrodynamic radius of 2 nm) the Weissenberg number $`\dot\gamma\tau_r`$ is about 140, and about 30 at
   $`v`$ = 0.1 nm/ps. A Weissenberg number of 1 needs $`v`$ of about 0.004 nm/ps with this height, far below the
   thermal velocity of the fluid: the flow then shows only in averages over long runs.
+- **Fluctuations of the fluid.** By default the fluid fluctuates at `--temperature`, with the centred drag, and is the
+  thermostat of the beads. `--no-fluid-fluctuations` gives a fluid without thermal fluctuations, faster (2400 instead
+  of 1370 ns/day with the defaults). The beads still receive the random force of the coupling, but the fluid has no
+  temperature of its own and cools them: in `diffusion.py`, with the centred drag and the same friction, SOD1 stays
+  16% below the set temperature (see [diffusion.py](#cocomodiffusionpy-and-cocomomsdpy), Temperature).
 - **Height and sides.** `--height` keeps the protein away from the faces: in water it diffuses by about 5 nm along
   $`z`$ in 100 ns. A bead that crossed a face would be coupled to the fluid next to the opposite face, which moves the
   other way: the coupling wraps the positions into the periodic box of OpenMM, and the faces are not a Lees-Edwards
@@ -345,7 +392,8 @@ python $EX/cocomo/poiseuille.py --position -10        # 10 nm below the centre l
   nodes; the reflection stays.
 - **Temperature.** `<prefix>_temperature.txt` has the temperature of the beads from their velocities relative to the
   imposed flow at the height of each bead: the translation with the flow, 0.5 nm/ps on the centre line, would add
-  about 1000 K to the temperature of `openmmlbm.LBMTemperatureReporter`.
+  about 1000 K to the temperature of `openmmlbm.LBMTemperatureReporter`. As in `shear.py` the fluid fluctuates by
+  default, and `--no-fluid-fluctuations` turns its fluctuations off (`shear.py`, Fluctuations of the fluid).
 - **Output.** The other files are those of `shear.py`: motion (centre of mass, flow at its height, rotation),
   profile of the fluid every `--profile` steps (the solid plane has zero velocity), trajectory, checkpoints with
   `--restart`, and `--vtk N` for ParaView. `poiseuille.py` takes the reporters from `shear.py`, which must stay next
@@ -571,6 +619,30 @@ are not part of the model; `create_system()` adds them when it is given particle
 `residue_surfaces()` and `domain_rmsd()` give the reference structure of `--reference`
 ([the reference structure](#the-reference-structure-of-the-folded-domains)).
 
+The box of the scripts, cubic or rectangular ([rectangular boxes](#rectangular-boxes)), comes from six functions:
+- `box_sides(box)`: the three sides in nm, as an array, from one number (a cubic box) or three; every side must be
+  finite and positive;
+- `lattice_nodes(box, spacing)`: the nodes along $`x`$, $`y`$ and $`z`$ of the lattice of cubic cells of side
+  `spacing` that fills the box. Each side must be a whole number of spacings, within a relative $`10^{-9}`$, and is
+  never changed: the error names the side and the two nearest valid sides;
+- `box_vectors(box)`: the three periodic box vectors of the rectangular box, for `setDefaultPeriodicBoxVectors()`
+  and the Topology;
+- `box_text(box)` and `grid_text(nodes)`: the box and the lattice in the printed summary, `20 nm` and `40^3` for a
+  cube, `20 x 20 x 40 nm` and `40 x 40 x 80` otherwise;
+- `periodic_image_warnings(positions, chains, box, cutoff)`: the warnings, as text, for the chains of the starting
+  structure that may interact with their own periodic images (extent along an axis, or size, plus the cutoff in nm,
+  against the sides). It is a prudent check, not a proof; a chain near the images of other chains is not reported,
+  since that is the periodic system.
+
+Other functions serve the scripts and can be reused with them:
+- `read_residues(path)`: the residues of an all-atom PDB file, as (chain, number, name, heavy atoms with element and
+  position in Å), the reader of `--all-atom` and `--reference`;
+- `check_one_per_residue(path, names, chains, numbers)`: stops at a file that is not one particle per residue, for
+  example an all-atom file given to `--pdb`;
+- `warn_mapping(path, remark)`: the warning for a file written by `write_beads()` of the other model;
+- `restraint_summary(restrained, k)` and `reference_summary(...)`: the lines `Restraints:` and `Reference` that the
+  scripts print.
+
 The surface file given to `exposure()` holds, for each residue, its solvent accessible surface area in nm²,
 computed from the all-atom structure of the protein with atomic radii, as in COCOMO2: the reference surfaces
 of the residues in `cocomo2.RESIDUES` are of the same kind. `ubiquitin.surface` is such a file. `sod1.surface`,
@@ -585,6 +657,9 @@ Waals radii of Bondi and a probe of 0.14 nm, one area per residue in nm², in th
 python $EX/cocomo/surface.py protein.pdb --output protein.surface
 ```
 
+`--probe` sets the radius of the probe in nm (default 0.14, water), `--points` the points on the sphere of each atom
+(default 960), `--chain` the chains to keep (the others are left out, as if absent), and `--list` also prints the
+residue, its number and its area on the standard error.
 Hydrogen atoms, water and residues that are not amino acids are left out (`--hydrogens` keeps the hydrogens). An
 atom whose element is not in the table of radii stops the script, so a coarse-grained file gives an error instead
 of a surface. The coarse-grained model must have one bead for each residue of the file, in the same order. With
@@ -710,7 +785,13 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
 - **Functions.** The functions of `opep8.py`, `side_chain_beads()`, `read_beads()`, `write_beads()`,
   `chain_ranges()`, `read_domains()`, `centred()`, `residue_types()`, `chain_bonds()`, `elastic_network()`,
   `read_reference()`, `pair_parameters()`, `nonbonded_force()` and `create_system()`, can be used in other scripts.
-  `create_system()` puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2.
+  `create_system()` puts the bonds, the elastic network and the nonbonded terms in force groups 0, 1 and 2, and
+  `energies(context)` gives the potential energy of each of the three, in kJ/mol. `amino_acid(kind)` gives the amino
+  acid of an OPEP8 type (ARG for ARG and DARG). The functions of the box, `box_sides()`, `lattice_nodes()`,
+  `box_vectors()`, `box_text()`, `grid_text()` and `periodic_image_warnings()`, `restrained_particles()`,
+  `restraint_force()`, `read_residues()`, `check_one_per_residue()` and `warn_mapping()` are copies of those of
+  `cocomo2.py` ([cocomo/cocomo2.py](#cocomococomo2py)), so that `opep8.py` stands alone. `restraint_summary()` and
+  `reference_summary(path, positions, reference, domains)` print the same lines for OPEP8, which has no surfaces.
 
 For example, SOD1 from the coarse-grained file of the COCOMO2 examples, held by an elastic network over the whole
 chain (its particles are those of the COCOMO2 model, not the centres of the side chains that `--all-atom` computes,
@@ -718,6 +799,18 @@ which is enough for a check):
 
 ```bash
 python $EX/opep/main.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 --steps 2000
+```
+
+### plot.py
+
+Plots two columns of the text files written by the examples, one curve per file, and saves the figure as a PNG
+image, so that it also works on a computer without a display (it needs matplotlib). Columns are numbered from 1 and
+lines that start with `#` are skipped. `--x` and `--y` choose the columns (default 1 and 2), `--logx` and `--logy`
+make an axis logarithmic, `--xlabel` and `--ylabel` label the axes, and `--output` names the image (default
+`plot.png`):
+
+```bash
+python $EX/plot.py kick_bead_lb_on.txt kick_bead_lb_off.txt --x 1 --y 5 --logy --output kick.png
 ```
 
 ### Data

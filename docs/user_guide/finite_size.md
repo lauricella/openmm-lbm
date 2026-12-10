@@ -68,6 +68,22 @@ It prints the measured $`D`$ and $`D_x, D_y, D_z`$ first, as without the option,
 $`C_\alpha`$ (and $`\zeta_\alpha = C_\alpha L_\alpha`$), the correction of each component, the corrected components
 and their mean. The measured values are never replaced.
 
+The functions of [`examples/cocomo/finite_size.py`](../../examples/cocomo/finite_size.py) can be imported from
+another script (it needs only NumPy); `box` is one side (a cubic box) or the three sides, in nm:
+
+- `coefficients(box)`: $`C_x, C_y, C_z`$ in 1/nm (the inverse of the unit of `box`);
+- `reduced_coefficients(box, alpha=None, cut=6.5)`: $`C_\alpha V^{1/3}`$, which depend only on the shape of the box.
+  `alpha` is the Ewald parameter in units of $`V^{-1/3}`$ (default $`\sqrt\pi`$, which balances the two sums) and
+  `cut` the edge of the sums, $`\alpha n`$ and $`k/(2\alpha)`$ (the neglected terms are below $`e^{-\mathrm{cut}^2}`$
+  relative); the result does not depend on `alpha`. `coefficients()` takes the same two arguments;
+- `dynamic_viscosity(kinematic, density)`: $`\eta = \rho\nu`$ in Da/(nm ps), from the kinematic viscosity in nm²/ps
+  and the density in kg/m³, the inputs of the scripts;
+- `correction(box, temperature, viscosity)`: $`k_BT C_\alpha/(6\pi\eta)`$ along $`x`$, $`y`$ and $`z`$ in nm²/ps, to
+  add to the diffusion coefficients measured in the box, at the temperature in K and with the dynamic viscosity
+  $`\eta`$ in Da/(nm ps).
+
+A value that is not finite and positive is an error.
+
 ## What it does not correct
 
 The correction is the leading hydrodynamic term of a large box. It does not correct:

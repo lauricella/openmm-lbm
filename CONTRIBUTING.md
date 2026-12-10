@@ -46,6 +46,13 @@ reproducible and understandable by someone who arrives without any prior context
 
 - **All platforms aligned.** Every feature, physical or not, is implemented and tested on every platform: Reference, CUDA, OpenCL and HIP (HIP at least built, where no AMD GPU is available). A feature available on one platform only may exist on `develop` as an intermediate step, with a clear error on the other platforms, but it does not reach `main` or a release. The same tests run on every platform, with tolerances tied to the precision mode.
 - **Everything is documented**, including results that are negative or contradict an expectation, with their numbers and protocol (`docs/theory.md`, `docs/validation.md`).
+- **Mandatory before every release: the documentation is complete.** Before the version commit and the tag, check the documentation against the code:
+  - every public method of `LBMForce`, every value of its enumerations and every function and class of the Python module, with the arguments of the reporters, in `docs/user_guide/api_reference.md`;
+  - every option of every script in `examples/`, described with its example or among the common options of `examples/README.md`, and no option described that a script does not have;
+  - every reusable function of the modules of the examples (`cocomo2.py`, `opep8.py`, `finite_size.py`) in `examples/README.md` or in the user guide;
+  - every entry of the new section of `CHANGELOG.md`, in the user guide or in `examples/README.md`.
+
+  A gap found after the tag goes into the next version: a published tag is not changed.
 - **Green tests before merging.** No commit reaches `main` with failing tests. Tests run on every available platform (Reference, CUDA, OpenCL, and HIP where possible), in the `single`, `mixed` and `double` precision modes, and, for the domain decomposition, with the plugin built with `OPENMM_LBM_MPI`: `TestMPIReferenceLBMForce` and `python/tests/mpi_decomposition.py` with several decompositions on every platform.
 - **Every new feature comes with a test**, and every fixed defect with a regression test.
 - **Reference values** (smoke tests, single-particle drag and finite-size mobility, …) live in a versioned file, with tolerances and provenance.
