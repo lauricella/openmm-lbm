@@ -29,8 +29,9 @@ rounding, because the sums of the ranks are added in another order.  Then the ch
 together: copies of the particles that differ between the ranks, an AndersenThermostat, LBMForce.createCheckpoint()
 (the state of one domain), and (with the optional argument OpenCL) rank 0 on the Reference platform and the others on
 OpenCL.  Last, the checkpoint files and the VTK files written by all the ranks with MPI-IO, in the folder
-mpi_decomposition_files of the working directory: a run continued from a checkpoint with the same decomposition, with
-another one and with one domain, and VTK files against those of one domain.  The particle cases run also with the
+mpi_decomposition_files of the working directory: a run continued from a checkpoint with the same decomposition
+(against the uninterrupted run), with another one and with one domain (against a run restored in the same way from the
+State and the fluid of the checkpoint), and VTK files against those of one domain.  The particle cases run also with the
 interpolation stencils (explicit and centred drag, without and with open faces, Trilinear, ThreePoint and Keys), and
 the fluctuating case with Keys.  For each particle case rank 0 also prints what it exercises (borders_...): along each
 divided axis, the particles coupled to nodes of two blocks at the start and at the end of the run and those whose
@@ -480,10 +481,16 @@ if other_platform is not None:
 
 # Checkpoint files (LBMForce.saveCheckpointFile(), openmmlbm.saveCheckpoint()) and VTK files of the fluid, written by
 # every rank for its domain with MPI-IO, in the folder mpi_decomposition_files of the working directory (shared by the
-# ranks).  A run of 60 steps is interrupted by a checkpoint after 30 and continued in new Contexts: with the same
-# decomposition it must continue bit for bit, also with the fluctuating fluid; with another decomposition, or with one
-# domain, the fluid and the particles restored must be those saved, and without fluctuations the continued run must be
-# that of the uninterrupted one (it does not depend on the decomposition).
+# ranks).  A run of 60 steps is interrupted by a checkpoint after 30 and continued in new Contexts.  With the same
+# decomposition each rank loads its OpenMM checkpoint, and the run must continue bit for bit, also with the fluctuating
+# fluid.  With another decomposition, or with one domain, the fluid and the particles restored must be those saved, and
+# without fluctuations the continued run must be, bit for bit, that of a reference restored in the same way: a new
+# Context with the decomposition of the saved run, set from the State at step 30 and from the fluid
+# (restored_reference()).  The uninterrupted run is not the reference there: in a new Context the CUDA, OpenCL and HIP
+# platforms of OpenMM wrap the positions into the box when they are set (they reorder the atoms), so a particle that is
+# outside the box at step 30 continues from its wrapped position, x + v dt rounds at another scale, and its position
+# may differ in the last bit (with a negative coordinate already when it is set).  The difference from the
+# uninterrupted run is printed; in mixed and single precision it must stay within rounding, as before.
 FILES = 'mpi_decomposition_files'
 os.makedirs(FILES, exist_ok=True)
 
@@ -509,6 +516,49 @@ def started(case, decomposition):
     context.setVelocities([mm.Vec3(*v) for v in VELOCITIES])
     return context, integrator, force, solid
 
+def wrapped(context):
+    return context.getState(getPositions=True, enforcePeriodicBox=True).getPositions(asNumpy=True).value_in_unit(
+        unit.nanometer)
+
+def restored_reference(case, decomposition, saved):
+    # A new Context set from a snapshot in the order of LBMForce.loadCheckpointFile() with another decomposition: time,
+    # step count, box, positions, velocities, then the fluid.  Its snapshot right after the restore (with the positions
+    # wrapped into the box) and after 30 steps.
+    context, integrator, force, _, _ = particle_context(case, decomposition, **ON)
+    fluid_state, particles, time, steps = saved
+    context.setTime(time)
+    context.setStepCount(steps)
+    context.setPeriodicBoxVectors(mm.Vec3(BOX[0], 0, 0), mm.Vec3(0, BOX[1], 0), mm.Vec3(0, 0, BOX[2]))
+    context.setPositions([mm.Vec3(*x) for x in particles[:len(POSITIONS)]])
+    context.setVelocities([mm.Vec3(*v) for v in particles[len(POSITIONS):]])
+    # With the decomposition rank 0 holds the gathered fluid and scatters it; with one domain every rank holds it all.
+    if decomposition == (1, 1, 1):
+        force.setFluidState(context, fluid_state.reshape(-1))
+    else:
+        force.setFluidState(context, fluid_state.reshape(-1) if rank == 0 else None, scatter=True)
+    start = (snapshot(context, force), wrapped(context))
+    integrator.step(30)
+    return start, snapshot(context, force)
+
+def against_reference(restored, loaded, loaded_wrapped, continued, reference, final, fluid):
+    # Another decomposition, without random numbers (rank 0).  Right after the restore: fluid, positions as the State
+    # gives them (unwrapped) and wrapped into the box, velocities, time and step count those of the reference; after 30
+    # steps the run of the reference, bit for bit.  Against the uninterrupted run the difference is printed, and in
+    # mixed and single precision it must stay within rounding (positions_restored()).
+    (start, start_wrapped), end = reference
+    as_reference = (np.array_equal(loaded[0], start[0]) and np.array_equal(loaded[1], start[1]) and
+                    np.array_equal(loaded_wrapped, start_wrapped) and loaded[2:] == start[2:])
+    rfdiff = np.abs(continued[0][:, fluid] - end[0][:, fluid]).max()
+    rpdiff = np.abs(continued[1] - end[1]).max()
+    fdiff = np.abs(continued[0][:, fluid] - final[0][:, fluid]).max()
+    pdiff = np.abs(continued[1] - final[1]).max()
+    double = PROPERTIES.get('Precision', 'double') == 'double'
+    ok = (restored and as_reference and continued[2:] == end[2:] == final[2:] and rfdiff == rpdiff == 0 and
+          (double or max(fdiff, pdiff) < 1e-5))
+    return ok, ('restored as the reference %s; continued run against the reference: fluid %s, particles %s; against '
+                'the uninterrupted run: fluid %s, particles %s' % ('yes' if as_reference else 'NO', verdict(rfdiff),
+                                                                   verdict(rpdiff), verdict(fdiff), verdict(pdiff)))
+
 # Another decomposition into as many domains along one axis, the first that the lattice allows (8 x 1 x 1 on the
 # default lattice cannot continue with 1 x 8 x 1), and one domain.
 others = [d for d in ((size, 1, 1), (1, size, 1), (1, 1, size)) if d != (px, py, pz) and
@@ -521,12 +571,15 @@ for case in ('centered', 'faces', 'thermal'):
     saved = snapshot(context, force)
     integrator.step(30)
     final = snapshot(context, force)
+    if case != 'thermal':
+        reference = restored_reference(case, (px, py, pz), saved)
     fluid = np.ones(np.prod(N), dtype=bool)
     fluid[solid] = False
     for decomposition in [(px, py, pz)] + others:
         context2, integrator2, force2, _, _ = particle_context(case, decomposition, **ON)
         openmmlbm.loadCheckpoint(path, context2, force2)
         loaded = snapshot(context2, force2)
+        loaded_wrapped = wrapped(context2)
         integrator2.step(30)
         continued = snapshot(context2, force2)
         if rank != 0:
@@ -536,14 +589,14 @@ for case in ('centered', 'faces', 'thermal'):
                     positions_restored(loaded[1], saved[1], same))
         fdiff = np.abs(continued[0][:, fluid] - final[0][:, fluid]).max()
         pdiff = np.abs(continued[1] - final[1]).max()
-        if same or case != 'thermal':
-            # With another decomposition the particles are set from their State, which is restored exactly; in mixed
-            # and single precision OpenMM rebuilds from it its float representation of the positions (wrapped into
-            # the box, with a correction in mixed precision), whose last bits may differ, so the run continues to
-            # rounding.
-            exact = (same or PROPERTIES.get('Precision', 'double') == 'double')
-            ok = restored and continued[2:] == final[2:] and (fdiff == pdiff == 0 if exact else max(fdiff, pdiff) < 1e-5)
+        if same:
+            ok = restored and continued[2:] == final[2:] and fdiff == pdiff == 0
             result = 'continued run: fluid %s, particles %s' % (verdict(fdiff), verdict(pdiff))
+        elif case != 'thermal':
+            # The particles are set from their State, as in the reference; in mixed and single precision OpenMM also
+            # rebuilds from it its float representation of the positions (wrapped into the box, with a correction in
+            # mixed precision), whose last bits may differ from those of the uninterrupted run.
+            ok, result = against_reference(restored, loaded, loaded_wrapped, continued, reference, final, fluid)
         else:
             ok = restored and continued[3] == final[3]
             result = 'continued with new random numbers (fluid differs by %.1e)' % fdiff
@@ -562,6 +615,8 @@ force.saveCheckpointFile(context, single_file)
 saved = snapshot(context, force)
 integrator.step(30)
 final = snapshot(context, force)
+# The reference: a new Context with one domain restored from the State and the fluid at step 30.
+reference = restored_reference('centered', (1, 1, 1), saved)
 context2, integrator2, force2, _, _ = particle_context('centered', (px, py, pz), **ON)
 try:
     openmmlbm.loadCheckpoint('%s/single_0.chk' % FILES, context2, force2)
@@ -571,17 +626,16 @@ except Exception as e:
 print('rank %d/%d %s %-12s %s' % (rank, size, (px, py, pz), 'single_chk', message), flush=True)
 openmmlbm.loadCheckpoint('%s/single_file_0.chk' % FILES, context2, force2)
 loaded = snapshot(context2, force2)
+loaded_wrapped = wrapped(context2)
 integrator2.step(30)
 continued = snapshot(context2, force2)
 if rank == 0:
-    exact = PROPERTIES.get('Precision', 'double') == 'double'
-    fdiff = np.abs(continued[0][:, fluid] - final[0][:, fluid]).max()
-    pdiff = np.abs(continued[1] - final[1]).max()
-    restored = np.array_equal(loaded[0], saved[0]) and positions_restored(loaded[1], saved[1], False)
-    ok = restored and (fdiff == pdiff == 0 if exact else max(fdiff, pdiff) < 1e-5)
-    print('rank %d/%d %s single_file   one domain loaded with the decomposition: state %s, continued run: fluid %s, '
-          'particles %s%s' % (rank, size, (px, py, pz), 'restored' if restored else 'NOT RESTORED',
-                              verdict(fdiff), verdict(pdiff), '' if ok else '  FAILED'), flush=True)
+    restored = (np.array_equal(loaded[0], saved[0]) and loaded[2:] == saved[2:] and
+                positions_restored(loaded[1], saved[1], False))
+    ok, result = against_reference(restored, loaded, loaded_wrapped, continued, reference, final, fluid)
+    print('rank %d/%d %s single_file   one domain loaded with the decomposition: state %s, %s%s'
+          % (rank, size, (px, py, pz), 'restored' if restored else 'NOT RESTORED', result, '' if ok else '  FAILED'),
+          flush=True)
 
 # VTK files of the fluid: the files written with the decomposition (every rank its domain) must be those of one domain,
 # byte for byte, and only rank 0 writes the particles and the list.

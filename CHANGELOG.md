@@ -47,6 +47,14 @@ versions the API may still change.
   across the periodic boundaries; for each particle case the script prints which borders the coupling reaches, and a
   divided axis that no stencil reaches is a failure. The default lattice, 8 x 6 x 6, runs as before. The CI runs both
   lattices on the CPU with 2, 4 and 8 ranks.
+- `python/tests/mpi_decomposition.py`: a run continued from a checkpoint with another decomposition, or with one domain,
+  is compared bit for bit with a run restored in the same way (a new Context set from the State and the fluid of the
+  checkpoint) instead of the uninterrupted run, whose difference is printed; right after the restore the positions,
+  also wrapped into the box, the velocities, the fluid, the time and the step count are compared too. The GPU
+  platforms of OpenMM wrap the positions into the box when they are set in a new Context, so in double precision a
+  particle outside the box at the checkpoint may continue with a difference in the last bit of its position (seen on
+  CUDA and OpenCL with 2 x 2 x 2 domains of the 8 x 10 x 12 lattice; OpenMM alone does the same). A run continued with
+  the same decomposition is still compared with the uninterrupted one.
 
 ## 0.6.8 (2026-12-03)
 

@@ -1144,18 +1144,27 @@ with the fluctuating fluid at 300 K) a run of 60 steps is interrupted after 30 b
 continued in new Contexts with the same decomposition, with another one (the ranks along one axis) and with one domain
 on every rank (each rank reading the whole file):
 
-| Loaded with | Restored state (rank 0, gathered) | Continued run against the uninterrupted one |
+| Loaded with | Restored state (rank 0, gathered) | Continued run |
 |---|---|---|
-| the same decomposition | fluid and particles identical bit for bit | identical bit for bit, also with the fluctuating fluid |
-| another decomposition, or one domain | fluid identical bit for bit; particles identical bit for bit in double precision, positions to float rounding in mixed and single precision | without random numbers: identical bit for bit in double precision, to rounding in mixed and single precision (fluid within $`1.4 \cdot 10^{-9}`$, particles within $`9 \cdot 10^{-8}`$ nm and nm/ps); with the fluctuating fluid it continues with the new random numbers of the ranks |
+| the same decomposition | fluid and particles identical bit for bit | against the uninterrupted run: identical bit for bit, also with the fluctuating fluid |
+| another decomposition, or one domain | fluid, velocities, time and step count identical bit for bit; positions identical bit for bit in double precision, to float rounding in mixed and single precision; positions (as the State gives them and wrapped into the box) identical bit for bit to those of a new Context restored from the same State | without random numbers: identical bit for bit to a run restored in the same way (a new Context with the decomposition of the saved run, set from the State and the fluid of the checkpoint); against the uninterrupted run, to rounding in mixed and single precision (fluid within $`1.4 \cdot 10^{-9}`$, particles within $`9 \cdot 10^{-8}`$ nm and nm/ps), and in double precision on the GPU platforms the positions of particles outside the box may differ in the last bit (below); with the fluctuating fluid it continues with the new random numbers of the ranks |
 
-In mixed and single precision OpenMM keeps the positions in float, wrapped into the box, while the State gives them
-unwrapped: a particle that has crossed a periodic boundary is set again at a position rounded to float (seen on two
-nodes in single precision, in the fluctuating case), and the float representation of the positions is rebuilt, which
-changes the rounding of the steps that follow. The same decomposition loads the OpenMM checkpoint of each rank instead,
-which restores that representation. A file written by `saveCheckpointFile()` with one domain loads with the
-decomposition, and the run continues as the uninterrupted one in the same way; a file written by
-`openmmlbm.saveCheckpoint()` with one domain is refused, with an error on every rank. The VTK files of the density, the
+With another decomposition the particles are set from their State, in a new Context. The GPU platforms of OpenMM
+(CUDA and OpenCL, and HIP, which shares their code) reorder the atoms when the positions of a new Context are set, and wrap them into the box (the
+State gives them unwrapped); an OpenMM checkpoint keeps the wrapped positions and the number of steps since the last
+reordering, which is why the same decomposition, which loads the OpenMM checkpoint of each rank, continues bit for
+bit. A particle that is outside the box at the checkpoint then continues from its wrapped position, and $`x + v\,dt`$
+rounds at another scale. In mixed and single precision the positions are also rounded to float (seen on two nodes in
+single precision, in the fluctuating case). In double precision the position differs in the last bit: on the lattice
+of $`8 \times 10 \times 12`$ nodes with $`2 \times 2 \times 2`$ domains on CUDA and OpenCL, $`8.9 \cdot 10^{-16}`$ nm
+for a particle beyond the upper face of the box, after 2 and 13 steps, with the fluid and the velocities still
+identical; with a negative coordinate the wrapped position is already rounded when it is set. OpenMM alone, without
+`LBMForce`, does the same (a new Context set from the State of a run with particles outside the box; a Context that
+has already taken a step does not reorder and continues bit for bit; the Reference platform does not reorder). The
+test therefore compares the run loaded with another decomposition with a reference restored in the same way, bit for
+bit, and prints its difference from the uninterrupted run. A file written by `saveCheckpointFile()` with one domain
+loads with the decomposition, and the run continues as a run of one domain restored in the same way; a file written
+by `openmmlbm.saveCheckpoint()` with one domain is refused, with an error on every rank. The VTK files of the density, the
 velocity and the particles written with the decomposition are identical, byte for byte, to those of one domain, in
 single and double precision. Runs: on a CPU node the Reference platform with $`2 \times 1 \times 1`$,
 $`2 \times 2 \times 1`$, $`1 \times 2 \times 2`$ and $`2 \times 2 \times 2`$, OpenCL on the CPU (pocl) in double
