@@ -24,6 +24,25 @@ sides; without the fluid (--no-lb) any finite and positive sides.  The script wa
 of the starting structure may interact with its own periodic image (the extent along an axis, or the size of the
 chain, plus the cutoff, beyond a side of the box: examples/README.md, Rectangular boxes).
 
+Walls and flows (--flow), as in ../cocomo/shear.py and ../cocomo/poiseuille.py and with the functions of
+../fluid/flow.py.  The flow is along x and sheared along z, normal to the faces or walls, so the third side of --box is
+the height; x and y stay periodic.
+  couette     the faces z = 0 and z = LZ are open and move along x with -v and +v (--velocity v, default 0.5 nm/ps):
+              the fluid is sheared at the rate 2 v/((n_z + 1) dx) and is at rest at z0 = (n_z - 1) dx/2, half a
+              spacing below the middle of the box, where the structure starts.  A particle that crossed a face would
+              be coupled to the fluid next to the opposite face, which moves the other way.
+  poiseuille  the plane of nodes k = 0 is solid, with bounce-back walls at z = dx/2 and (n_z - 1/2) dx, and a uniform
+              acceleration drives the fluid along x with the speed v (--velocity) on the centre line, the middle of
+              the box, where the structure starts.  A particle that reaches a wall has its velocity reversed.
+--position DZ starts the centre of the structure DZ nm above (negative: below) the plane at rest or the centre line;
+the script stops when a particle would start within one lattice spacing of a face or wall.  --wall-potential wca or
+hertz, with --wall-epsilon and --wall-sigma, adds a repulsive potential of the two faces or walls on every particle
+(flow.wall_potential(); not among the energies printed around the minimization, force group 5).  --velocity 0 gives
+faces or walls at rest.  The fluid starts with the steady profile of the flow, and the particles with the flow at
+their height.  The speed must stay below Mach 0.1 of the lattice, 2.9 nm/ps with the default lattice (1 nm/ps or less
+is better: ../cocomo/shear.py --help).  The flow needs the fluid, so --flow cannot be used with --no-lb, and
+--velocity, --position, --profile and the options of the wall potential work only with --flow.
+
 Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
   ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
              (the C-terminal tail 73-76 is flexible); box 20 nm, friction 10/ps, time step 10 fs,
@@ -54,12 +73,15 @@ again from the structure and the box: give it the same options.
 
 Files written, with the prefix given by --output (default <preset>_lb_on, or opep8_lb_on without a preset; then
 _centered with --drag Centered, _fluct with --fluid-fluctuations, _<stencil> in lower case with a stencil other than
-NearestNode; <preset>_lb_off with --no-lb):
+NearestNode, _couette or _poiseuille with --flow; <preset>_lb_off with --no-lb):
   <prefix>.dcd               trajectory every --report steps (or the file given by --dcd)
   <prefix>.log               step, time, potential energy, speed (OpenMM's StateDataReporter)
   <prefix>_temperature.txt   step, time (ps) and temperature of the particles, from openmmlbm.LBMTemperatureReporter,
-                             which gives the right temperature for the drag scheme; with --no-lb from OpenMM's
-                             StateDataReporter
+                             which gives the right temperature for the drag scheme; with --flow from their velocities
+                             relative to the flow at their height (flow.FlowTemperatureReporter), since the flow
+                             itself would add hundreds of kelvin; with --no-lb from OpenMM's StateDataReporter
+  <prefix>_profile.txt       with --flow, every --profile steps (default 10000, 100 ps; 0 = none): time (ps) and the
+                             mean velocity u_x of the fluid on each plane of nodes k = 0 ... n_z - 1 (nm/ps)
   <prefix>_fluid_temperature.txt
                              with --fluid-fluctuations, the temperature of the fluid every 10 reports
   <prefix>_com.txt           time (ps) and centre of mass x y z (nm), not wrapped into the box (the input of
@@ -93,9 +115,12 @@ import openmm.unit as unit
 
 import opep8
 
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(HERE, 'data')
+sys.path.insert(0, os.path.join(HERE, '..', 'fluid'))   # flow.py, the walls and the flows
 STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
 INPUT_FILES = ('pdb', 'all_atom', 'reference', 'surface', 'domains', 'enm_domains', 'restrain_file')   # check_inputs()
+WALL_GROUP = 5                     # force group of the wall potential, outside the energies printed by opep8.energies()
 
 # The parameters of a run without preset, and the parameter sets.
 DEFAULTS = dict(box=20.0, friction=10.0, viscosity=0.696, dt=0.01, steps=1000, report=100)
@@ -124,7 +149,9 @@ def parse_arguments():
     parser.add_argument('--reference', metavar='PDB',
                         help='all-atom reference structure of the folded domains: the elastic network comes from it, '
                         'the starting positions from the structure (see above)')
-    parser.add_argument('--write-beads', metavar='PDB', help='write the particles, centred in the box, to this file')
+    parser.add_argument('--write-beads', metavar='PDB',
+                        help='write the particles, centred in the box (and moved by --position with --flow), to this '
+                        'file')
     parser.add_argument('--restrain', type=int, nargs='+', default=[], metavar='I',
                         help='particles held near their starting positions by harmonic restraints, numbered from 1 '
                         'in the whole structure (see above)')
@@ -136,6 +163,23 @@ def parse_arguments():
                         help='side of a cubic box, or the three sides LX LY LZ of a rectangular box (nm, default 20); '
                              'with the fluid each side must be a whole number of lattice spacings')
     parser.add_argument('--spacing', type=float, default=0.5, help='lattice spacing (nm, default 0.5)')
+    parser.add_argument('--flow', choices=('none', 'couette', 'poiseuille'), default='none',
+                        help='flow along x between two planes normal to z: couette, open faces that move with -/+ '
+                        '--velocity; poiseuille, a channel between bounce-back walls driven by a uniform acceleration '
+                        '(default none: a periodic fluid; see above)')
+    parser.add_argument('--velocity', type=float,
+                        help='with --flow, speed along x of the faces (couette: z = 0 moves with -v, z = LZ with +v) '
+                        'or of the fluid on the centre line (poiseuille), in nm/ps (default 0.5; 0 = at rest)')
+    parser.add_argument('--position', type=float,
+                        help='with --flow, start of the centre of the structure along z from the plane at rest '
+                        '(couette) or from the centre line (poiseuille), in nm (default 0)')
+    parser.add_argument('--wall-potential', choices=('none', 'wca', 'hertz'), default='none',
+                        help='with --flow, repulsive potential of the faces or walls on the particles (default none)')
+    parser.add_argument('--wall-epsilon', type=float,
+                        help='strength of the wall potential in kJ/mol (default 2.5 for wca, 125 for hertz)')
+    parser.add_argument('--wall-sigma', type=float, help='range of the wall potential in nm (default 0.5)')
+    parser.add_argument('--profile', type=int,
+                        help='with --flow, steps between profiles of the fluid (default 10000: 100 ps; 0 = none)')
     parser.add_argument('--temperature', type=float, default=310.0, help='temperature (K, default 310)')
     parser.add_argument('--friction', type=float, help='friction per unit mass (1/ps, default 10)')
     parser.add_argument('--viscosity', type=float, help='kinematic viscosity (nm^2/ps, default 0.696, water at 310 K)')
@@ -166,6 +210,15 @@ def parse_arguments():
         parser.error('--vtk writes the fluid of LBMForce, so it cannot be used with --no-lb')
     if args.no_lb and args.fluid_fluctuations:
         parser.error('--fluid-fluctuations needs the fluid, so it cannot be used with --no-lb')
+    if args.no_lb and args.flow != 'none':
+        parser.error('--flow needs the fluid, so it cannot be used with --no-lb')
+    given = [option for option, value in (('--velocity', args.velocity), ('--position', args.position),
+                                          ('--profile', args.profile), ('--wall-epsilon', args.wall_epsilon),
+                                          ('--wall-sigma', args.wall_sigma)) if value is not None]
+    if args.wall_potential != 'none':
+        given.append('--wall-potential')
+    if args.flow == 'none' and given:
+        parser.error('%s %s the faces or walls of --flow' % (', '.join(given), 'needs' if len(given) == 1 else 'need'))
     structure = args.pdb is not None or args.all_atom is not None
     preset = PRESETS[args.preset] if args.preset else {}
     if not structure and not preset:
@@ -189,6 +242,8 @@ def parse_arguments():
             args.output += '_fluct'
         if not args.no_lb and args.stencil != 'NearestNode':
             args.output += '_' + args.stencil.lower()
+        if args.flow != 'none':
+            args.output += '_' + args.flow
     try:
         args.box = opep8.box_sides(args.box)
         if not args.no_lb:
@@ -199,7 +254,26 @@ def parse_arguments():
         args.checkpoint = 100*args.report
     if args.checkpoint % args.report != 0:
         parser.error('--checkpoint must be a multiple of --report, so that a restart continues the reports exactly')
+    if args.flow != 'none':
+        from flow import check_mach, check_wall_arguments
+        for key, value in (('velocity', 0.5), ('position', 0.0), ('profile', 10000), ('wall_sigma', 0.5)):
+            if getattr(args, key) is None:
+                setattr(args, key, value)
+        check_mach(parser, args.velocity, args.spacing, args.dt,
+                   'the faces move' if args.flow == 'couette' else 'the centre line moves')
+        check_wall_arguments(parser, args)
     return args
+
+
+def flow_planes(args, nodes):
+    """With --flow, the planes z (nm) that bound the particles and the height where the centre of the structure
+    starts before --position: the open faces and the plane at rest (couette), the walls and the centre line
+    (poiseuille)."""
+    import flow
+    if args.flow == 'couette':
+        return flow.couette_faces(nodes[2], args.spacing), flow.rest_plane(nodes[2], args.spacing)
+    walls = flow.channel_walls(nodes[2], args.spacing)
+    return walls, 0.5*(walls[0] + walls[1])
 
 
 def select_platform(name, precision):
@@ -334,12 +408,23 @@ def truncate(file, lastValue, column=0):
 def main():
     import openmmlbm
     from openmmlbm import LBMForce
+    import flow
     args = parse_arguments()
     if args.all_atom:
         names, chains, positions = opep8.side_chain_beads(args.all_atom)
     else:
         names, chains, positions = opep8.read_beads(args.pdb)
     positions = opep8.centred(positions, args.box)
+    if args.flow != 'none':
+        nodes = opep8.lattice_nodes(args.box, args.spacing)
+        planes, rest = flow_planes(args, nodes)
+        positions[:, 2] += rest + args.position - 0.5*args.box[2]
+        if (positions[:, 2].min() < planes[0] + args.spacing or
+                positions[:, 2].max() > planes[1] - args.spacing):
+            kind = 'face' if args.flow == 'couette' else 'wall'
+            sys.exit('--position %g puts the structure within one lattice spacing of a %s: the %ss are at z = %g and '
+                     '%g nm and the structure spans %.1f nm along z' % (args.position, kind, kind, *planes,
+                                                                       np.ptp(positions[:, 2])))
     for warning in opep8.periodic_image_warnings(positions, chains, args.box, opep8.CUTOFF):
         print('Warning: %s' % warning, file=sys.stderr)
     if args.write_beads:
@@ -359,6 +444,12 @@ def main():
                                  restraint_k=args.restrain_k)
     masses = [system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())]
     ranges = opep8.chain_ranges(chains)
+    if args.wall_potential != 'none':                 # before the LBMForce, which must be the last force
+        wall = flow.wall_potential(args.wall_potential, args.wall_epsilon, args.wall_sigma, *planes, args.box[2])
+        for i in range(system.getNumParticles()):
+            wall.addParticle(i, [])
+        wall.setForceGroup(WALL_GROUP)
+        system.addForce(wall)
 
     force = None
     if args.no_lb:
@@ -374,7 +465,13 @@ def main():
         force.setFriction(args.friction)
         force.setTemperature(args.temperature)
         force.setRandomNumberSeed(args.seed)
-        force.setFluidMomentumRemovalFrequency(1)
+        if args.flow == 'couette':
+            flow.set_couette_faces(force, args.velocity)
+        elif args.flow == 'poiseuille':
+            acceleration = flow.poiseuille_acceleration(args.viscosity, args.velocity, planes[1] - planes[0])
+            flow.set_poiseuille_channel(force, acceleration, nodes)
+        else:
+            force.setFluidMomentumRemovalFrequency(1)
         force.setDragScheme(getattr(LBMForce, args.drag))
         force.setInterpolationStencil(getattr(LBMForce, args.stencil))
         force.setFluidFluctuations(args.fluid_fluctuations)
@@ -412,6 +509,25 @@ def main():
         print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil; %s drag%s' % (
             dx.value_in_unit(unit.nanometer), dt.value_in_unit(unit.picosecond), tau, args.density, args.stencil,
             args.drag.lower(), ', fluctuating fluid' if args.fluid_fluctuations else ''))
+    profile = None                                    # the steady profile u_x(z) of the flow
+    if args.flow != 'none':
+        mach = args.velocity/flow.sound_speed(args.spacing, args.dt)
+        if args.flow == 'couette':
+            profile = flow.couette_profile(args.velocity, nodes[2], args.spacing)
+            print('Couette flow: faces at -/+ %g nm/ps along x (Mach %.4f), shear rate %.5f 1/ps, at rest at z = %g '
+                  'nm' % (args.velocity, mach, flow.couette_shear_rate(args.velocity, nodes[2], args.spacing), rest))
+        else:
+            profile = flow.poiseuille_profile(acceleration, args.viscosity, nodes[2], args.spacing, tau)
+            width = planes[1] - planes[0]
+            print('Poiseuille flow: channel %g nm wide, walls at z = %g and %g nm; acceleration %.4e nm/ps^2; centre '
+                  'line at z = %g nm, %g nm/ps (Mach %.4f); shear rate at the walls %.5f 1/ps' % (
+                      width, *planes, acceleration, rest, profile(rest), mach, 4*args.velocity/width))
+        start = rest + args.position
+        print('The structure starts at z = %g nm, where the flow is %.5f nm/ps' % (start, profile(start)))
+        if args.wall_potential != 'none':
+            print('Wall potential %s of the %ss z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
+                args.wall_potential, 'face' if args.flow == 'couette' else 'wall', *planes, args.wall_epsilon,
+                args.wall_sigma))
 
     check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
@@ -430,6 +546,16 @@ def main():
         print('After the minimization:                                               %.1f %.1f %.1f'
               % tuple(opep8.energies(simulation.context)))
         simulation.context.setVelocitiesToTemperature(args.temperature, args.seed)
+        if profile is not None:
+            # The particles start with the flow at their height, added to their thermal velocities, and the fluid
+            # with the steady profile.
+            state = simulation.context.getState(getPositions=True, getVelocities=True)
+            z = state.getPositions(asNumpy=True).value_in_unit(unit.nanometer)[:, 2]
+            velocities = state.getVelocities(asNumpy=True).value_in_unit(unit.nanometer/unit.picosecond)
+            velocities[:, 0] += profile(np.mod(z, args.box[2]))
+            simulation.context.setVelocities(velocities)
+            flow.set_fluid_profile(force, simulation.context, profile, nodes, args.spacing, args.dt,
+                                   solid_plane=args.flow == 'poiseuille')
 
     append = args.restart
     dcdFile = args.dcd or args.output + '.dcd'
@@ -440,6 +566,7 @@ def main():
         truncate(args.output + '_temperature.txt', step)
         truncate(args.output + '_fluid_temperature.txt', step)
         truncate(args.output + '_com.txt', time)
+        truncate(args.output + '_profile.txt', time)
         for k in range(len(ranges) if len(ranges) > 1 else 0):
             truncate('%s_com_%d.txt' % (args.output, k + 1), time)
         root, extension = os.path.splitext(dcdFile)
@@ -453,9 +580,15 @@ def main():
     if args.no_lb:
         simulation.reporters.append(app.StateDataReporter(args.output + '_temperature.txt', args.report, step=True,
                                                           time=True, temperature=True, separator=' ', append=append))
+    elif profile is not None:                         # relative to the flow, in place of LBMTemperatureReporter
+        simulation.reporters.append(flow.FlowTemperatureReporter(args.output + '_temperature.txt', args.report, force,
+                                                                 profile, args.box[2], append))
     else:
         temperatureFile = open(args.output + '_temperature.txt', 'a' if append else 'w')
         simulation.reporters.append(openmmlbm.LBMTemperatureReporter(temperatureFile, args.report, force))
+    if profile is not None and args.profile > 0:
+        simulation.reporters.append(flow.ProfileReporter(args.output + '_profile.txt', args.profile, force, nodes,
+                                                         append))
     simulation.reporters.append(CentreOfMassReporter(args.output + '_com.txt', args.report, masses, append))
     if len(ranges) > 1:
         for k, (start, end) in enumerate(ranges):
@@ -479,8 +612,8 @@ def main():
                  time=simulation.context.getTime().value_in_unit(unit.picosecond))
     temperature = np.loadtxt(args.output + '_temperature.txt', ndmin=2)
     if len(temperature) > 0:
-        print('Mean temperature of the particles over %d reports: %.1f K' % (len(temperature),
-                                                                              temperature[:, 2].mean()))
+        print('Mean temperature of the particles%s over %d reports: %.1f K' % (
+            ' relative to the flow' if profile is not None else '', len(temperature), temperature[:, 2].mean()))
     print('Files written with prefix', args.output)
 
 

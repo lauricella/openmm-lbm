@@ -15,6 +15,19 @@ versions the API may still change.
   scripts use it and give the same results, bit for bit, on Reference (every output file of six runs and two
   restarts, apart from the date in the header of the trajectory). New test `test_flow_profiles`;
   `test_wall_potential` takes the potential from `flow.py`.
+- `opep/main.py --flow couette|poiseuille`: the OPEP8 model in the Couette flow of `cocomo/shear.py` or in the
+  Poiseuille channel of `cocomo/poiseuille.py`, with the functions of `flow.py`; the third side of `--box` is the
+  height. `--velocity` (default 0.5 nm/ps, refused above Mach 0.1), `--position` (start of the structure from the
+  plane at rest or from the centre line; a structure within one lattice spacing of a face or wall stops the script),
+  `--wall-potential none|wca|hertz` with `--wall-epsilon` and `--wall-sigma` (force group 5, outside the energies
+  printed around the minimization) and `--profile`. The fluid starts with the steady profile and the particles with
+  the flow at their height; `<prefix>_temperature.txt` has the temperature relative to the flow and
+  `<prefix>_profile.txt` the profile of the fluid; the prefix ends with `_couette` or `_poiseuille`. `--flow` needs
+  the fluid, and the options of the flow need `--flow`. Without `--flow` the script gives the same results as
+  before, bit for bit (every output file of six runs and a restart on Reference). New tests
+  `test_opep_main_flow_profile` (the profiles of the two flows at zero temperature against the exact ones, the planes
+  of the wall potential, the start of the structure), `test_opep_main_flow_refuses` and `test_opep_main_flow_restart`,
+  and two runs in `test_example_runs`.
 
 ### Documentation
 - `examples/README.md` describes every option of the examples. The options common to the simulation scripts now

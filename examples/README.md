@@ -19,7 +19,7 @@ the [tutorial](../docs/user_guide/tutorial.md), which goes through these example
 | [cocomo/msd.py](cocomo/msd.py) | mean square displacement and diffusion coefficient of the centre of mass | - | - | seconds |
 | [plot.py](plot.py) | two columns of the text files of the examples, as a PNG image ([plot.py](#plotpy)) | - | - | seconds |
 | [cocomo/surface.py](cocomo/surface.py) | solvent accessible surface of each residue of an all-atom structure, the input of the exposure scaling | - | - | 2 s (159 residues) |
-| [opep/main.py](opep/main.py), model in [opep/opep8.py](opep/opep8.py) | a protein with the OPEP8 model (one particle per residue, folded domains and disordered regions) in the fluid, from an all-atom or a coarse-grained PDB file | $`40^3`$ nodes, 1000 steps | - | 28 s (SOD1, 110 particles) |
+| [opep/main.py](opep/main.py), model in [opep/opep8.py](opep/opep8.py) | a protein with the OPEP8 model (one particle per residue, folded domains and disordered regions) in the fluid, from an all-atom or a coarse-grained PDB file; also in a Couette or Poiseuille flow between walls (`--flow`) | $`40^3`$ nodes, 1000 steps | - | 28 s (SOD1, 110 particles) |
 
 The times include the start of Python and OpenMM. The thermal example reads the velocities and writes the
 temperature at every step, which costs more than the step itself on a GPU.
@@ -175,8 +175,8 @@ random numbers.
 
 ### fluid/flow.py
 
-The walls and the imposed flows of `cocomo/shear.py` and `cocomo/poiseuille.py`, in one module that the scripts
-import: they add `fluid/` to the Python path, so keep `flow.py` there, next to `initial_state.py`, whose
+The walls and the imposed flows of `cocomo/shear.py`, `cocomo/poiseuille.py` and `opep/main.py` (`--flow`), in one
+module that the scripts import: they add `fluid/` to the Python path, so keep `flow.py` there, next to `initial_state.py`, whose
 `equilibrium_deviation()` it uses. The flows are along $`x`$ and sheared along $`z`$; $`x`$ and $`y`$ stay periodic.
 
 - **Couette flow between two open faces.** `set_couette_faces(force, velocity)` makes `ZMin` and `ZMax` of an
@@ -805,11 +805,36 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   pairs between them with the parameters of the disordered regions. Options on the command line take the place of
   those of the preset, and a structure given with `--pdb` or `--all-atom` replaces that of the preset with its
   domain.
+- **Walls and flows.** `--flow couette` or `--flow poiseuille` runs the protein in the flow of `cocomo/shear.py` or
+  `cocomo/poiseuille.py`, with the functions of [fluid/flow.py](#fluidflowpy). The flow is along $`x`$ and sheared
+  along $`z`$, so the third side of `--box` is the height; $`x`$ and $`y`$ stay periodic.
+  - `couette`: the faces $`z = 0`$ and $`z = L_z`$ are open and move along $`x`$ with $`-v`$ and $`+v`$
+    (`--velocity`, default 0.5 nm/ps). The protein starts on the plane where the flow is at rest,
+    $`(n_z - 1)\Delta x/2`$, and turns with the vorticity of the flow ([cocomo/shear.py](#cocomoshearpy)); a particle
+    that crossed a face would be coupled to the fluid next to the opposite face, which moves the other way.
+  - `poiseuille`: the plane of nodes $`k = 0`$ is solid, with bounce-back walls at $`\Delta x/2`$ and
+    $`(n_z - 1/2)\Delta x`$, and a uniform acceleration drives the fluid with the speed $`v`$ (`--velocity`) on the
+    centre line, the middle of the box, where the protein starts ([cocomo/poiseuille.py](#cocomopoiseuillepy)); a
+    particle that reaches a wall has its velocity reversed.
+
+  `--position DZ` starts the centre of the structure $`DZ`$ nm above (negative: below) the plane at rest or the
+  centre line, and the script stops when a particle would start within one lattice spacing of a face or wall.
+  `--wall-potential wca` or `hertz`, with `--wall-epsilon` and `--wall-sigma`, adds the repulsive potential of the two
+  faces or walls on every particle ([cocomo/shear.py](#cocomoshearpy), Wall potential), in force group 5, outside the
+  energies printed around the minimization; `--velocity 0` gives faces or walls at rest. The fluid starts with the
+  steady profile and the particles with the flow at their height. A flow faster than Mach 0.1 of the lattice
+  (2.9 nm/ps with the default lattice) is refused; 1 nm/ps or less is better (`cocomo/shear.py`, Speed).
+  `<prefix>_temperature.txt` then has the temperature of the particles relative to the flow at their height, as in
+  `cocomo/poiseuille.py`, and `<prefix>_profile.txt` the mean velocity $`u_x`$ of the fluid on each plane of nodes
+  every `--profile` steps (default 10000; 0 = none). The flow needs the fluid: `--flow` cannot be used with
+  `--no-lb`, and `--velocity`, `--position`, `--profile` and the options of the wall potential work only with
+  `--flow`.
 - **Files**, as in `cocomo/diffusion.py`, with the prefix given by `--output` (default `<preset>_lb_on`, or
-  `opep8_lb_on` without a preset, then `_centered`, `_fluct` and the stencil as in `cocomo/diffusion.py`;
-  `_lb_off` with `--no-lb`): the trajectory `<prefix>.dcd` (or the file given by `--dcd`), `<prefix>.log`,
-  `<prefix>_temperature.txt`, `<prefix>_com.txt` and, with several chains, `<prefix>_com_<k>.txt`, the input of
-  `cocomo/msd.py`; `<prefix>_fluid_temperature.txt` with a fluctuating fluid; the final state in
+  `opep8_lb_on` without a preset, then `_centered`, `_fluct` and the stencil as in `cocomo/diffusion.py`, and
+  `_couette` or `_poiseuille` with `--flow`; `_lb_off` with `--no-lb`): the trajectory `<prefix>.dcd` (or the file
+  given by `--dcd`), `<prefix>.log`, `<prefix>_temperature.txt`, `<prefix>_com.txt` and, with several chains,
+  `<prefix>_com_<k>.txt`, the input of `cocomo/msd.py`; `<prefix>_fluid_temperature.txt` with a fluctuating fluid;
+  `<prefix>_profile.txt` with `--flow`; the final state in
   `<prefix>_final.xml` and `<prefix>_fluid.npz`; the checkpoint `<prefix>.chk` every `--checkpoint` steps (default
   100 reports); `<prefix>_inputs.json`, the SHA-256 of the input files, of the System and of the integrator, which
   a restart checks; with `--vtk N` the fluid and the particles for ParaView.
@@ -837,6 +862,13 @@ which is enough for a check):
 
 ```bash
 python $EX/opep/main.py --pdb $EX/cocomo/data/sod1.pdb --domain 1 110 --box 10 --steps 2000
+```
+
+and ubiquitin in a Poiseuille channel 24.5 nm wide, 2 nm below the centre line, kept off the walls by a repulsive
+potential:
+
+```bash
+python $EX/opep/main.py --preset ubiquitin --box 25 --flow poiseuille --position -2 --wall-potential wca
 ```
 
 ### plot.py

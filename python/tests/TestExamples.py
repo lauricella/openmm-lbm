@@ -69,6 +69,11 @@ CASES = [
     ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--no-lb']),
     ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--drag', 'Centered',
                       '--fluid-fluctuations', '--stencil', 'ThreePoint', '--vtk', '10']),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--flow', 'poiseuille', '--velocity',
+                      '0.2', '--box', '10', '10', '12', '--drag', 'Centered', '--fluid-fluctuations']),
+    ('opep/main.py', ['--preset', 'smoke', '--steps', '20', '--report', '10', '--flow', 'couette', '--velocity', '0',
+                      '--wall-potential', 'hertz', '--wall-epsilon', '50', '--wall-sigma', '0.8', '--profile', '0',
+                      '--vtk', '10']),
 ]
 
 
@@ -395,6 +400,84 @@ def test_opep_main_preset(tmp_path):
     assert 'sod1.pdb: 110 particles in 1 chain; folded domains none' in result.stdout
     result = run([])
     assert result.returncode != 0 and '--preset' in result.stderr
+
+
+@pytest.mark.parametrize('kind, wall, position', [('couette', 'wca', 0.0), ('poiseuille', 'hertz', -1.0)])
+def test_opep_main_flow_profile(tmp_path, kind, wall, position):
+    """opep/main.py --flow: the fluid starts with the steady profile of fluid/flow.py and keeps it at zero temperature
+    on the planes next to the faces or walls, far from the protein (the Couette profile within 1e-5 nm/ps, the file
+    has five decimals; the Poiseuille profile of the scheme within 1e-3, as in poiseuille.py, and its solid plane
+    holds no fluid); the temperature relative to the flow stays far below the hundreds of kelvin of the flow itself;
+    the wall potential acts on the planes -dx/2 and (n_z - 1/2) dx between the Couette faces and dx/2 and
+    (n_z - 1/2) dx in the channel; the structure starts --position nm from the plane at rest, (n_z - 1) dx/2, or from
+    the centre line, n_z dx/2; the prefix of the files names the flow."""
+    import numpy as np
+    command = [sys.executable, os.path.join(EXAMPLES, 'opep', 'main.py'), '--platform', 'Reference', '--preset',
+               'smoke', '--temperature', '0', '--steps', '20', '--report', '10', '--profile', '10', '--flow', kind,
+               '--wall-potential', wall, '--position', str(position), '--write-beads', 'beads.pdb']
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stdout + result.stderr
+    prefix = 'smoke_lb_on_' + kind
+    assert 'Files written with prefix ' + prefix in result.stdout
+    profile = np.loadtxt(tmp_path/(prefix + '_profile.txt'), ndmin=2)
+    nz, dx, nu, v = 20, 0.5, 0.696, 0.5
+    z = np.arange(nz)*dx
+    if kind == 'couette':
+        exact = v*(2*(np.arange(nz) + 1)/(nz + 1) - 1)
+        planes, start, tolerance, near = (-0.25, 9.75), 4.75 + position, 1e-5, (0, 1, 2, nz - 3, nz - 2, nz - 1)
+    else:
+        g = 8*nu*v/((nz - 1)*dx)**2
+        tau = 3*nu*0.01/dx**2 + 0.5
+        exact = g/(2*nu)*(z - dx/2)*((nz - 0.5)*dx - z) + g*dx**2*(16*(tau - 0.5)/2 - 3)/(24*nu)
+        planes, start, tolerance, near = (0.25, 9.75), 5.0 + position, 1e-3, (1, 2, nz - 2, nz - 1)
+        assert np.all(profile[:, 1] == 0)
+    assert profile.shape == (2, nz + 1)
+    for k in near:
+        assert np.all(np.abs(profile[:, 1 + k] - exact[k]) < tolerance)
+    assert 'Wall potential %s of the %ss z = %g and %g nm' % (wall, 'face' if kind == 'couette' else 'wall',
+                                                               *planes) in result.stdout
+    temperature = np.loadtxt(tmp_path/(prefix + '_temperature.txt'), ndmin=2)
+    assert len(temperature) == 2 and np.all(temperature[:, 2] < 100)
+    beads = _opep8().read_beads(str(tmp_path/'beads.pdb'))[2]
+    assert abs(beads[:, 2].mean() - start) < 1e-3                # the PDB file has three decimals in Angstrom
+
+
+@pytest.mark.parametrize('options, message', [
+    (['--no-lb', '--flow', 'couette'], '--flow needs the fluid'),
+    (['--wall-potential', 'wca'], '--wall-potential needs the faces or walls of --flow'),
+    (['--position', '1', '--velocity', '0.2'], '--velocity, --position need the faces or walls of --flow'),
+    (['--flow', 'couette', '--velocity', '3'], 'Mach'),
+    (['--flow', 'poiseuille', '--position', '3.5'], 'one lattice spacing of a wall'),
+    (['--flow', 'couette', '--position', '-3.5'], 'one lattice spacing of a face'),
+    (['--flow', 'couette', '--wall-potential', 'hertz', '--wall-sigma', '-1'], 'positive')],
+    ids=['no-lb', 'wall without flow', 'options without flow', 'Mach', 'against a wall', 'against a face', 'sigma'])
+def test_opep_main_flow_refuses(tmp_path, options, message):
+    """opep/main.py stops with --flow and --no-lb, with the options of the flow and of the wall potential without
+    --flow, with a flow faster than Mach 0.1, with a structure that would start within one lattice spacing of a wall
+    or of a face, and with a wall potential of negative range."""
+    command = [sys.executable, os.path.join(EXAMPLES, 'opep', 'main.py'), '--platform', 'Reference', '--preset',
+               'smoke', '--steps', '0'] + options
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    assert result.returncode != 0 and message in result.stderr
+
+
+@pytest.mark.parametrize('kind', ['couette', 'poiseuille'])
+def test_opep_main_flow_restart(tmp_path, kind):
+    """opep/main.py --flow: a run split in two with --checkpoint and --restart gives the same output as an
+    uninterrupted run (temperature relative to the flow, profile of the fluid, centre of mass), with the wall potential
+    and the structure away from the plane at rest or from the centre line."""
+    script = os.path.join(EXAMPLES, 'opep', 'main.py')
+    common = [sys.executable, script, '--platform', 'Reference', '--preset', 'smoke', '--report', '10', '--profile',
+              '10', '--checkpoint', '20', '--flow', kind, '--position', '-1', '--wall-potential', 'wca']
+    def run(arguments):
+        result = subprocess.run(common + arguments, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
+    run(['--steps', '60', '--output', 'whole'])
+    run(['--steps', '30', '--output', 'split'])          # stops 10 steps after the checkpoint at step 20
+    assert 'Restarted from split.chk at step 20' in run(['--steps', '60', '--output', 'split', '--restart'])
+    for suffix in ('_temperature.txt', '_profile.txt', '_com.txt'):
+        assert (tmp_path/('whole' + suffix)).read_text() == (tmp_path/('split' + suffix)).read_text()
 
 
 def test_diffusion_fluid_temperature(tmp_path):

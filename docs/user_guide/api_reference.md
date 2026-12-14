@@ -472,9 +472,10 @@ for i in range(system.getNumParticles()):
 # then system.addForce(wall), before system.addForce(force)
 ```
 
-`examples/cocomo/shear.py` (two moving faces) and `examples/cocomo/poiseuille.py` (bounce-back walls) have it as
-`--wall-potential wca|hertz`, with `--wall-epsilon` and `--wall-sigma`; the function `wall_potential()` of
-`examples/fluid/flow.py`, which they share, also folds the coordinate correctly when the two planes do not touch across
+`examples/cocomo/shear.py` (two moving faces), `examples/cocomo/poiseuille.py` (bounce-back walls) and
+`examples/opep/main.py` (with `--flow couette` or `--flow poiseuille`) have it as `--wall-potential wca|hertz`, with
+`--wall-epsilon` and `--wall-sigma`; the function `wall_potential()` of `examples/fluid/flow.py`, which they share, also
+folds the coordinate correctly when the two planes do not touch across
 the periodic boundary, as with the walls.
 
 ## Coupled particles
