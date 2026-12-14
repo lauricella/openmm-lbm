@@ -29,6 +29,12 @@ versions the API may still change.
   of the wall potential, the start of the structure), `test_opep_main_flow_refuses` and `test_opep_main_flow_restart`,
   and two runs in `test_example_runs`.
 
+### Fixed
+- A restart of `cocomo/diffusion.py` and `opep/main.py` with `--vtk` cuts the collection `<prefix>.pvd` at the
+  checkpoint, as `shear.py` and `poiseuille.py` do: before, the VTK files written after the checkpoint by the
+  interrupted run were listed twice (21 data sets instead of 18 in a run of 60 steps with a checkpoint at 20 and a
+  stop at 30). New test `test_vtk_restart`.
+
 ### Documentation
 - `examples/README.md` describes every option of the examples. The options common to the simulation scripts now
   include the time step (`--dt`), the lattice spacing (`--spacing`), the friction (`--friction`) and the steps between

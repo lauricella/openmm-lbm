@@ -480,6 +480,30 @@ def test_opep_main_flow_restart(tmp_path, kind):
         assert (tmp_path/('whole' + suffix)).read_text() == (tmp_path/('split' + suffix)).read_text()
 
 
+@pytest.mark.parametrize('script', ['cocomo/diffusion.py', 'opep/main.py'])
+def test_vtk_restart(tmp_path, script):
+    """A run of diffusion.py or opep/main.py split in two with --checkpoint and --restart writes the VTK files of an
+    uninterrupted run: the collection lists every step once (the restart cuts it at the checkpoint, as shear.py does;
+    before, the files written after the checkpoint by the first part were listed twice), and the files written again
+    are the same."""
+    common = [sys.executable, os.path.join(EXAMPLES, script), '--platform', 'Reference', '--preset', 'smoke',
+              '--report', '10', '--checkpoint', '20', '--vtk', '10']
+    if script == 'cocomo/diffusion.py':
+        common += ['--box', '10']
+    def run(arguments):
+        result = subprocess.run(common + arguments, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+    run(['--steps', '60', '--output', 'whole'])
+    run(['--steps', '30', '--output', 'split'])          # stops 10 steps after the checkpoint at step 20
+    run(['--steps', '60', '--output', 'split', '--restart'])
+    whole = (tmp_path/'whole.pvd').read_text()
+    assert whole.count('<DataSet ') == 18               # six steps, three files each
+    assert (tmp_path/'split.pvd').read_text().replace('split_', 'whole_') == whole
+    for step in range(10, 70, 10):
+        for name in ('density_%010d.vti', 'velocity_%010d.vti', 'particles_%010d.vtp'):
+            assert (tmp_path/('whole_' + name % step)).read_bytes() == (tmp_path/('split_' + name % step)).read_bytes()
+
+
 def test_diffusion_fluid_temperature(tmp_path):
     """With --fluid-fluctuations the fluid is at the temperature of the run: the mean of 10 values on 20^3 nodes
     is within 2% of 298 K (the statistical error is about 1 K)."""

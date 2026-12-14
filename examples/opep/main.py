@@ -94,8 +94,9 @@ NearestNode, _couette or _poiseuille with --flow; <preset>_lb_off with --no-lb):
                              with --vtk N, every N steps, the fluid and the particles for ParaView
 
 A long run can be split into several jobs: run the same command with --restart.  The run continues from the last
-checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files are cut at
-the step of the checkpoint and continued, and the trajectory continues in a new file, <prefix>_<step>.dcd.  The
+checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files and the
+collection of VTK files, <prefix>.pvd, are cut at the step of the checkpoint and continued, and the trajectory
+continues in a new file, <prefix>_<step>.dcd.  The
 restart builds the System and the integrator again and compares them, and the input files, with those recorded at
 the start in <prefix>_inputs.json: a structure, reference, domain, restraint or time step changed in between stops
 it.  The comparison is exact, as in ../cocomo/diffusion.py: continue a run on the machine where it started.
@@ -405,6 +406,17 @@ def truncate(file, lastValue, column=0):
         out.writelines(kept)
 
 
+def truncate_pvd(file, lastTime):
+    """Remove from a ParaView collection the files written after lastTime (ps), which a restarted run writes again."""
+    if not os.path.exists(file):
+        return
+    with open(file) as lines:
+        kept = [line for line in lines if '<DataSet ' not in line or
+                float(line.split('timestep="')[1].split('"')[0]) <= lastTime + 1e-6]
+    with open(file, 'w') as out:
+        out.writelines(kept)
+
+
 def main():
     import openmmlbm
     from openmmlbm import LBMForce
@@ -569,6 +581,7 @@ def main():
         truncate(args.output + '_profile.txt', time)
         for k in range(len(ranges) if len(ranges) > 1 else 0):
             truncate('%s_com_%d.txt' % (args.output, k + 1), time)
+        truncate_pvd(args.output + '.pvd', time)
         root, extension = os.path.splitext(dcdFile)
         dcdFile = '%s_%d%s' % (root, step, extension or '.dcd')
     simulation.reporters.append(app.StateDataReporter(sys.stdout, args.report, step=True, potentialEnergy=True,

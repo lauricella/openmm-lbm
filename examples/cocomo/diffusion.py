@@ -113,8 +113,8 @@ than NearestNode, or <preset>_lb_off):
 A long run can be split into several jobs: if it stops (the time limit of a job, for example), run the same
 command with --restart.  The run continues from the last checkpoint and stops at --steps, exactly as an
 uninterrupted run would (docs/user_guide/restart.md).  The text files are cut at the step of the checkpoint
-and continued, so that the reports written after the checkpoint by the interrupted job are not repeated; the
-trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart
+and continued, so that the reports written after the checkpoint by the interrupted job are not repeated, and so is
+the collection of VTK files, <prefix>.pvd, whose files are written again; the trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart
 builds the System and the integrator again from the options and the files, and compares them, and the files, with
 those recorded at the start in <prefix>_inputs.json: a structure, reference, surface, domain, restraint or time step
 changed in between stops it, instead of continuing the run with another model.  The comparison is exact, without
@@ -408,6 +408,17 @@ def truncate(file, lastValue, column=0):
         out.writelines(kept)
 
 
+def truncate_pvd(file, lastTime):
+    """Remove from a ParaView collection the files written after lastTime (ps), which a restarted run writes again."""
+    if not os.path.exists(file):
+        return
+    with open(file) as lines:
+        kept = [line for line in lines if '<DataSet ' not in line or
+                float(line.split('timestep="')[1].split('"')[0]) <= lastTime + 1e-6]
+    with open(file, 'w') as out:
+        out.writelines(kept)
+
+
 def main():
     args = parse_arguments()
     if args.all_atom:
@@ -518,6 +529,7 @@ def main():
         truncate(args.output + '_com.txt', time)
         for k in range(len(ranges) if len(ranges) > 1 else 0):
             truncate('%s_com_%d.txt' % (args.output, k + 1), time)
+        truncate_pvd(args.output + '.pvd', time)
         dcdFile = '%s_%d.dcd' % (args.output, step)
     simulation.reporters.append(app.DCDReporter(dcdFile, args.report))
     simulation.reporters.append(app.StateDataReporter(args.output + '.log', args.report, step=True, time=True,

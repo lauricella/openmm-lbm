@@ -268,8 +268,8 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
 - **Long runs.** Every `--checkpoint` steps (default: every 100 reports) the script saves the whole run,
   fluid included, in `<prefix>.chk`. If the run stops, for example at the time limit of a job, the same
   command with `--restart` continues it from the last checkpoint up to `--steps`, exactly as an
-  uninterrupted run: the text files are cut at the checkpoint and continued, and the trajectory continues in
-  `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops
+  uninterrupted run: the text files and the collection of VTK files, `<prefix>.pvd`, are cut at the checkpoint and
+  continued, and the trajectory continues in `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops
   if the input files, the System or the integrator differ from those that the run recorded at its start in
   `<prefix>_inputs.json` (the same in `shear.py`, `poiseuille.py` and `opep/main.py`; see
   [the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
@@ -839,8 +839,8 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   100 reports); `<prefix>_inputs.json`, the SHA-256 of the input files, of the System and of the integrator, which
   a restart checks; with `--vtk N` the fluid and the particles for ParaView.
 - **Restart.** The same command with `--restart` continues from the last checkpoint up to `--steps`, as an
-  uninterrupted run would: the text files are cut at the step of the checkpoint and continued, and the trajectory
-  continues in `<prefix>_<step>.dcd`. The restart stops if the input files, the System or the integrator differ
+  uninterrupted run would: the text files and the collection of VTK files, `<prefix>.pvd`, are cut at the step of
+  the checkpoint and continued, and the trajectory continues in `<prefix>_<step>.dcd`. The restart stops if the input files, the System or the integrator differ
   from those recorded at the start in `<prefix>_inputs.json`
   ([the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
