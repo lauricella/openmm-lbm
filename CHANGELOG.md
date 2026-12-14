@@ -52,6 +52,9 @@ versions the API may still change.
     `reduced_coefficients()`, `dynamic_viscosity()` and `correction()`.
 - `CONTRIBUTING.md`: before every release, before the version commit and the tag, the documentation is checked
   against the API and the options of the examples.
+- The walls and flows of the examples: the section `fluid/flow.py` of `examples/README.md`, and in its section on
+  `opep/main.py` the walls and flows, the files and the restart; the README and the tutorial name the flows of
+  `opep/main.py`.
 
 ## 0.6.9 (2026-12-10)
 

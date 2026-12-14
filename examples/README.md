@@ -176,8 +176,9 @@ random numbers.
 ### fluid/flow.py
 
 The walls and the imposed flows of `cocomo/shear.py`, `cocomo/poiseuille.py` and `opep/main.py` (`--flow`), in one
-module that the scripts import: they add `fluid/` to the Python path, so keep `flow.py` there, next to `initial_state.py`, whose
-`equilibrium_deviation()` it uses. The flows are along $`x`$ and sheared along $`z`$; $`x`$ and $`y`$ stay periodic.
+module that the scripts import: they add `fluid/` to the Python path, so keep `flow.py` there, next to
+`initial_state.py`, whose `equilibrium_deviation()` it uses. The flows are along $`x`$ and sheared along $`z`$;
+$`x`$ and $`y`$ stay periodic.
 
 - **Couette flow between two open faces.** `set_couette_faces(force, velocity)` makes `ZMin` and `ZMax` of an
   `LBMForce` `DensityVelocity` faces at the density of the fluid (set it first), moving with $`-v`$ and $`+v`$ along
@@ -269,8 +270,9 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
   fluid included, in `<prefix>.chk`. If the run stops, for example at the time limit of a job, the same
   command with `--restart` continues it from the last checkpoint up to `--steps`, exactly as an
   uninterrupted run: the text files and the collection of VTK files, `<prefix>.pvd`, are cut at the checkpoint and
-  continued, and the trajectory continues in `<prefix>_<step>.dcd`. See [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops
-  if the input files, the System or the integrator differ from those that the run recorded at its start in
+  continued, and the trajectory continues in `<prefix>_<step>.dcd`. See
+  [saving and continuing a simulation](../docs/user_guide/restart.md). The restart stops if the input files, the
+  System or the integrator differ from those that the run recorded at its start in
   `<prefix>_inputs.json` (the same in `shear.py`, `poiseuille.py` and `opep/main.py`; see
   [the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - `--domain FIRST LAST` chooses the folded domain (residues counted from 1, both included): the residues whose
@@ -289,13 +291,13 @@ python $EX/cocomo/diffusion.py --preset sod1-g30 --drag Centered --fluid-fluctua
 ### cocomo/kick.py
 
 The kick experiment of [particle/kick.py](particle/kick.py) with a protein: every bead starts at
-9 nm/ps along x (`--velocity`), at zero temperature by default. `--preset peptide` kicks the flexible peptide GRGDSPYS (8 beads),
-`--preset ubiquitin` ubiquitin (76 beads) held folded by an elastic network over the whole chain, `--preset sod1`
-the SOD1 of `diffusion.py`, with the same structure, exposure and elastic network (`--domain` and `--enm-domain`
-work as in `diffusion.py`). The output has the velocity and position of the centre of mass and the radius of
-gyration at every step. With the default box (30 nm, $`100^3`$ nodes) a run takes about 10 seconds on a GPU; on
-the Reference platform use a smaller box, for example `--box 9` or `--nodes 30` (20 seconds). The momentum of the
-fluid is never removed, so the protein ends at the velocity of the whole system, $`M v_0/(M + M_\text{fluid})`$.
+9 nm/ps along x (`--velocity`), at zero temperature by default. `--preset peptide` kicks the flexible peptide
+GRGDSPYS (8 beads), `--preset ubiquitin` ubiquitin (76 beads) held folded by an elastic network over the whole
+chain, `--preset sod1` the SOD1 of `diffusion.py`, with the same structure, exposure and elastic network (`--domain`
+and `--enm-domain` work as in `diffusion.py`). The output has the velocity and position of the centre of mass and
+the radius of gyration at every step. With the default box (30 nm, $`100^3`$ nodes) a run takes about 10 seconds on
+a GPU; on the Reference platform use a smaller box, for example `--box 9` or `--nodes 30` (20 seconds). The momentum
+of the fluid is never removed, so the protein ends at the velocity of the whole system, $`M v_0/(M + M_\text{fluid})`$.
 
 - **At a temperature.** With `--temperature T` the beads receive the random force, and with `--fluid-fluctuations`
   (and `--drag Centered`) the fluid fluctuates too. `--equilibration N` runs N steps at T, from velocities drawn at
@@ -826,9 +828,11 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   (2.9 nm/ps with the default lattice) is refused; 1 nm/ps or less is better (`cocomo/shear.py`, Speed).
   `<prefix>_temperature.txt` then has the temperature of the particles relative to the flow at their height, as in
   `cocomo/poiseuille.py`, and `<prefix>_profile.txt` the mean velocity $`u_x`$ of the fluid on each plane of nodes
-  every `--profile` steps (default 10000; 0 = none). The flow needs the fluid: `--flow` cannot be used with
-  `--no-lb`, and `--velocity`, `--position`, `--profile` and the options of the wall potential work only with
-  `--flow`.
+  every `--profile` steps (default 10000; 0 = none). The centre of mass is in `<prefix>_com.txt`, as without a
+  flow: `main.py` does not write the motion file of `shear.py` and `poiseuille.py` (the flow at the centre of mass,
+  the rotation), and the flow at a height is `couette_profile()` or `poiseuille_profile()` of `flow.py`. The flow
+  needs the fluid: `--flow` cannot be used with `--no-lb`, and `--velocity`, `--position`, `--profile` and the
+  options of the wall potential work only with `--flow`.
 - **Files**, as in `cocomo/diffusion.py`, with the prefix given by `--output` (default `<preset>_lb_on`, or
   `opep8_lb_on` without a preset, then `_centered`, `_fluct` and the stencil as in `cocomo/diffusion.py`, and
   `_couette` or `_poiseuille` with `--flow`; `_lb_off` with `--no-lb`): the trajectory `<prefix>.dcd` (or the file
@@ -840,8 +844,8 @@ python $EX/opep/main.py --pdb protein_opep.pdb --domains protein.domains --steps
   a restart checks; with `--vtk N` the fluid and the particles for ParaView.
 - **Restart.** The same command with `--restart` continues from the last checkpoint up to `--steps`, as an
   uninterrupted run would: the text files and the collection of VTK files, `<prefix>.pvd`, are cut at the step of
-  the checkpoint and continued, and the trajectory continues in `<prefix>_<step>.dcd`. The restart stops if the input files, the System or the integrator differ
-  from those recorded at the start in `<prefix>_inputs.json`
+  the checkpoint and continued, and the trajectory continues in `<prefix>_<step>.dcd`. The restart stops if the
+  input files, the System or the integrator differ from those recorded at the start in `<prefix>_inputs.json`
   ([the reference structure](#the-reference-structure-of-the-folded-domains), Restart).
 - **Starting structure.** The particles of a crystal structure overlap where side chains are in contact; for the SOD1
   dimer of the PDB entry 4XCR the nonbonded energy starts near 2e4 kJ/mol. The minimization removes it.

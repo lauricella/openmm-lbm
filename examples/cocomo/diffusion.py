@@ -114,13 +114,13 @@ A long run can be split into several jobs: if it stops (the time limit of a job,
 command with --restart.  The run continues from the last checkpoint and stops at --steps, exactly as an
 uninterrupted run would (docs/user_guide/restart.md).  The text files are cut at the step of the checkpoint
 and continued, so that the reports written after the checkpoint by the interrupted job are not repeated, and so is
-the collection of VTK files, <prefix>.pvd, whose files are written again; the trajectory continues in a new file, <prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart
-builds the System and the integrator again from the options and the files, and compares them, and the files, with
-those recorded at the start in <prefix>_inputs.json: a structure, reference, surface, domain, restraint or time step
-changed in between stops it, instead of continuing the run with another model.  The comparison is exact, without
-tolerance: on another machine, or with another version of NumPy, the distances of the elastic network or the
-surfaces that the script computes may differ in their last digits, and the restart stops; continue a run where it
-started.
+the collection of VTK files, <prefix>.pvd, whose files are written again; the trajectory continues in a new file,
+<prefix>_<step>.dcd, where <step> is the step of the checkpoint.  The restart builds the System and the integrator
+again from the options and the files, and compares them, and the files, with those recorded at the start in
+<prefix>_inputs.json: a structure, reference, surface, domain, restraint or time step changed in between stops it,
+instead of continuing the run with another model.  The comparison is exact, without tolerance: on another machine,
+or with another version of NumPy, the distances of the elastic network or the surfaces that the script computes may
+differ in their last digits, and the restart stops; continue a run where it started.
 """
 
 import argparse

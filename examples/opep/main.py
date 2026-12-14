@@ -40,8 +40,9 @@ hertz, with --wall-epsilon and --wall-sigma, adds a repulsive potential of the t
 (flow.wall_potential(); not among the energies printed around the minimization, force group 5).  --velocity 0 gives
 faces or walls at rest.  The fluid starts with the steady profile of the flow, and the particles with the flow at
 their height.  The speed must stay below Mach 0.1 of the lattice, 2.9 nm/ps with the default lattice (1 nm/ps or less
-is better: ../cocomo/shear.py --help).  The flow needs the fluid, so --flow cannot be used with --no-lb, and
---velocity, --position, --profile and the options of the wall potential work only with --flow.
+is better: ../cocomo/shear.py --help).  The centre of mass is in <prefix>_com.txt, as without a flow; the flow at a
+height is flow.couette_profile() or flow.poiseuille_profile().  The flow needs the fluid, so --flow cannot be used
+with --no-lb, and --velocity, --position, --profile and the options of the wall potential work only with --flow.
 
 Parameter sets (--preset), which give the structure, its folded domain and the parameters of the run:
   ubiquitin  ubiquitin, all-atom structure of the PDB entry 1UBQ (data/1ubq.pdb, 76 residues), folded domain 1-72
@@ -96,10 +97,10 @@ NearestNode, _couette or _poiseuille with --flow; <preset>_lb_off with --no-lb):
 A long run can be split into several jobs: run the same command with --restart.  The run continues from the last
 checkpoint and stops at --steps, as an uninterrupted run would (docs/user_guide/restart.md); the text files and the
 collection of VTK files, <prefix>.pvd, are cut at the step of the checkpoint and continued, and the trajectory
-continues in a new file, <prefix>_<step>.dcd.  The
-restart builds the System and the integrator again and compares them, and the input files, with those recorded at
-the start in <prefix>_inputs.json: a structure, reference, domain, restraint or time step changed in between stops
-it.  The comparison is exact, as in ../cocomo/diffusion.py: continue a run on the machine where it started.
+continues in a new file, <prefix>_<step>.dcd.  The restart builds the System and the integrator again and compares
+them, and the input files, with those recorded at the start in <prefix>_inputs.json: a structure, reference, domain,
+restraint or time step changed in between stops it.  The comparison is exact, as in ../cocomo/diffusion.py:
+continue a run on the machine where it started.
 """
 
 import argparse
