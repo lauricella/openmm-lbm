@@ -29,7 +29,7 @@ Faxen's law).  Away from the centre line it turns about y with the local vortici
 rate, (g/(2 nu)) (z_c - z), and changes direction across the centre line.  A coupled bead that reaches a wall has its
 velocity reversed (docs/user_guide/api_reference.md, Coupled particles, Walls): unlike the open faces of shear.py,
 nothing crosses the walls.  --wall-potential wca or hertz adds, as in shear.py, a repulsive potential of the two
-walls on every bead (wall_potential() of shear.py, with d the distance from the wall planes z = dx/2 and
+walls on every bead (wall_potential() of ../fluid/flow.py, with d the distance from the wall planes z = dx/2 and
 (n_z - 1/2) dx), which keeps the beads away from the walls before they reach the solid nodes; the reflection stays.
 
 By default the fluid fluctuates at the temperature of the run and the drag is centred, so that the protein diffuses
@@ -45,8 +45,8 @@ Reynolds number of the channel, v H/nu, is 28.
 
 How to run it.  Activate the environment where OpenMM and openmm-lbm are installed, go to a working directory, where
 the output files are written, and give Python the path of the script in the repository: the script reads
-shear.py (its reporters), cocomo2.py, data/ and ../fluid/initial_state.py next to itself, so keep it there instead of
-copying it alone.  Below, poiseuille.py stands for /path/to/openmm-lbm/examples/cocomo/poiseuille.py.
+shear.py (its reporters), cocomo2.py, data/, ../fluid/flow.py and ../fluid/initial_state.py next to itself, so keep it
+there instead of copying it alone.  Below, poiseuille.py stands for /path/to/openmm-lbm/examples/cocomo/poiseuille.py.
 
   python poiseuille.py                                                 # the defaults: SOD1 on the centre line,
                                                                        # in water at 298 K, v = 0.5 nm/ps, 10 ns
@@ -118,7 +118,6 @@ Files written, with the prefix given by --output (default poiseuille):
 """
 
 import argparse
-import math
 import os
 import sys
 
@@ -130,14 +129,15 @@ import openmmlbm
 from openmmlbm import LBMForce
 
 import cocomo2
-from shear import (STENCILS, MotionReporter, ProfileReporter, add_structure_arguments, build_structure, check_inputs,
-                   check_structure_arguments, check_wall_arguments, motion_files, select_platform, truncate,
-                   truncate_pvd, wall_potential)
+from shear import (STENCILS, MotionReporter, add_structure_arguments, build_structure, check_inputs,
+                   check_structure_arguments, motion_files, select_platform, truncate, truncate_pvd)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
 sys.path.insert(0, os.path.join(HERE, '..', 'fluid'))
-from initial_state import equilibrium_deviation          # noqa: E402
+from flow import (FlowTemperatureReporter, ProfileReporter, channel_walls, check_mach,   # noqa: E402
+                  check_wall_arguments, poiseuille_acceleration, poiseuille_profile, set_fluid_profile,
+                  set_poiseuille_channel, sound_speed, wall_potential)
 
 DENSITY = 1000.0                   # kg/m^3, water: the default of --density
 
@@ -186,10 +186,7 @@ def parse_arguments():
                         help='continue from <prefix>.chk, appending to the output files, up to --steps')
     args = parser.parse_args()
     check_structure_arguments(parser, args)
-    cs = args.spacing/(math.sqrt(3)*args.dt)
-    if abs(args.velocity) > 0.1*cs:
-        parser.error('the centre line moves at Mach %.3f of the lattice: keep |--velocity| below 0.1 c_s = %.3f nm/ps'
-                     % (abs(args.velocity)/cs, 0.1*cs))
+    check_mach(parser, args.velocity, args.spacing, args.dt, 'the centre line moves')
     for side in args.box + [args.height]:
         if abs(round(side/args.spacing)*args.spacing - side) > 1e-9*side:
             parser.error('every side of the box must be a whole number of lattice spacings')
@@ -201,51 +198,12 @@ def parse_arguments():
     return args
 
 
-class FlowTemperatureReporter:
-    """Temperature of the coupled beads from their velocities relative to the imposed flow at their height, with the
-    velocity that has the right temperature for the drag scheme (as openmmlbm.LBMTemperatureReporter)."""
-
-    def __init__(self, file, interval, force, flow, height, append=False):
-        self._interval = interval
-        self._force = force
-        self._flow = flow
-        self._height = height
-        self._particles = None
-        self._out = open(file, 'a' if append else 'w')
-        if not append:
-            print('#"Step","Time (ps)","Temperature relative to the flow (K)"', file=self._out)
-
-    def describeNextReport(self, simulation):
-        steps = self._interval - simulation.currentStep % self._interval
-        include = ['positions', 'velocities']
-        if self._force.getDragScheme() != LBMForce.Centered:
-            include.append('forces')
-        return {'steps': steps, 'periodic': False, 'include': include}
-
-    def report(self, simulation, state):
-        if self._particles is None:
-            self._particles = [self._force.getParticle(i) for i in range(self._force.getNumParticles())]
-            self._masses = np.array([simulation.system.getParticleMass(i).value_in_unit(unit.dalton)
-                                     for i in self._particles])
-        x = state.getPositions(asNumpy=True).value_in_unit(unit.nanometer)[self._particles]
-        v = state.getVelocities(asNumpy=True).value_in_unit(unit.nanometer/unit.picosecond)[self._particles]
-        if self._force.getDragScheme() != LBMForce.Centered:
-            forces = state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole/unit.nanometer)
-            dt = simulation.integrator.getStepSize().value_in_unit(unit.picosecond)
-            v = v + forces[self._particles]*(0.5*dt/self._masses[:, None])
-        v[:, 0] -= self._flow(np.mod(x[:, 2], self._height))
-        kB = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole/unit.kelvin)
-        temperature = np.sum(self._masses[:, None]*v**2)/(3*len(self._particles)*kB)
-        print('%d %.4f %.3f' % (simulation.currentStep, state.getTime().value_in_unit(unit.picosecond), temperature),
-              file=self._out, flush=True)
-
-
 def main():
     args = parse_arguments()
     dx = args.spacing
     nodes = [round(args.box[0]/dx), round(args.box[1]/dx), round(args.height/dx)]
     box = np.array([nodes[0]*dx, nodes[1]*dx, nodes[2]*dx])
-    walls = (0.5*dx, (nodes[2] - 0.5)*dx)              # halfway between the solid plane and the first fluid planes
+    walls = channel_walls(nodes[2], dx)                # halfway between the solid plane and the first fluid planes
     width = walls[1] - walls[0]
     centre = 0.5*(walls[0] + walls[1])
     names, chains, positions, ranges, xi, pairs = build_structure(args)
@@ -268,7 +226,7 @@ def main():
             wall.addParticle(i, [])
         system.addForce(wall)
 
-    g = 8*args.viscosity*args.velocity/width**2
+    g = poiseuille_acceleration(args.viscosity, args.velocity, width)
     fluctuations = not args.no_fluid_fluctuations and args.temperature > 0
     force = LBMForce()
     force.setGridSize(*nodes)
@@ -281,9 +239,7 @@ def main():
     force.setFluidFluctuations(fluctuations)
     force.setDragScheme(getattr(LBMForce, args.drag))
     force.setInterpolationStencil(getattr(LBMForce, args.stencil))
-    force.setBodyAcceleration(mm.Vec3(g, 0, 0))
-    force.setFluidMomentumRemovalFrequency(0)         # keep the momentum given by the body force
-    force.setSolidNodes(list(range(nodes[0]*nodes[1])))    # the plane k = 0 (node i + n_x (j + n_y k))
+    set_poiseuille_channel(force, g, nodes)
     for i in range(system.getNumParticles()):
         force.addParticle(i)
     system.addForce(force)                            # the last force of the System, as the centred drag requires
@@ -301,11 +257,7 @@ def main():
     simulation.context.setPositions(positions)
 
     dxl, dtl, tau = force.getLatticeParametersInContext(simulation.context)
-    slip = g*dx**2*(16*(tau - 0.5)/2 - 3)/(24*args.viscosity)
-    def flow(z):
-        """The steady profile of the scheme between the walls (docs/theory.md, Exact Poiseuille flow with
-        bounce-back)."""
-        return g/(2*args.viscosity)*(z - walls[0])*(walls[1] - z) + slip
+    flow = poiseuille_profile(g, args.viscosity, nodes[2], dx, tau)
 
     start = centre + args.position
     print('Platform %s; SOD1, %d beads, %d elastic bonds; box %g x %g x %g nm, %d x %d x %d nodes' % (
@@ -315,7 +267,7 @@ def main():
         ', fluctuating fluid' if fluctuations else ''))
     print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
         dxl.value_in_unit(unit.nanometer), dtl.value_in_unit(unit.picosecond), tau, args.density, args.stencil))
-    mach = args.velocity/(dx/(math.sqrt(3)*args.dt))
+    mach = args.velocity/sound_speed(dx, args.dt)
     print('Channel %g nm wide, walls at z = %g and %g nm; acceleration %.4e nm/ps^2; centre line at z = %g nm, '
           '%g nm/ps (Mach %.4f); shear rate at the walls %.5f 1/ps' % (width, walls[0], walls[1], g, centre,
                                                                      flow(centre), mach, 4*args.velocity/width))
@@ -342,11 +294,8 @@ def main():
         velocities = state.getVelocities(asNumpy=True).value_in_unit(unit.nanometer/unit.picosecond)
         velocities[:, 0] += flow(reference[:, 2])
         simulation.context.setVelocities(velocities)
-        # The fluid starts with the steady profile, in lattice units; the solid plane k = 0 holds no fluid.
-        k = np.arange(nodes[0]*nodes[1]*nodes[2])//(nodes[0]*nodes[1])
-        u = np.zeros((len(k), 3))
-        u[k > 0, 0] = flow(k[k > 0]*dx)*args.dt/dx
-        force.setFluidState(simulation.context, equilibrium_deviation(np.ones(len(k)), u).ravel().tolist())
+        # The fluid starts with the steady profile; the solid plane k = 0 holds no fluid.
+        set_fluid_profile(force, simulation.context, flow, nodes, dx, args.dt, solid_plane=True)
 
     append = args.restart
     dcdFile = args.output + '.dcd'

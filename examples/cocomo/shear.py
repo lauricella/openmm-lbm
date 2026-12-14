@@ -25,8 +25,8 @@ inside:
     hertz   U(d) = epsilon max(0, 1 - d/sigma)^(5/2): soft, at most epsilon, so a bead pushed hard can still cross
 
 with d the distance of the bead from the face, z + dx/2 from ZMin and (n_z - 1/2) dx - z from ZMax
-(wall_potential() below, an OpenMM CustomExternalForce).  The force is along z only, so along the faces the
-protein slides freely and only the fluid drags it.
+(wall_potential() of ../fluid/flow.py, an OpenMM CustomExternalForce).  The force is along z only, so along the faces
+the protein slides freely and only the fluid drags it.
 
 The fluid starts with the linear profile of the Couette flow (setFluidState()), so that the protein does not wait for
 the flow to build up.  By default the fluid fluctuates at the temperature of the run and the drag is centred, so
@@ -65,8 +65,8 @@ written to its own file (<prefix>_motion_<k>.txt below).
 
 How to run it.  Activate the environment where OpenMM and openmm-lbm are installed, go to a working directory, where
 the output files are written, and give Python the path of the script in the repository: the script reads
-cocomo2.py, data/ and ../fluid/initial_state.py next to itself, so keep it there instead of copying it alone.  Below,
-shear.py stands for /path/to/openmm-lbm/examples/cocomo/shear.py.
+cocomo2.py, data/, ../fluid/flow.py and ../fluid/initial_state.py next to itself, so keep it there instead of copying
+it alone.  Below, shear.py stands for /path/to/openmm-lbm/examples/cocomo/shear.py.
 
   python shear.py                                                      # the defaults: SOD1 in water at 298 K,
                                                                        # faces at -/+0.5 nm/ps, 10 ns
@@ -158,7 +158,8 @@ import cocomo2
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
 sys.path.insert(0, os.path.join(HERE, '..', 'fluid'))
-from initial_state import equilibrium_deviation          # noqa: E402
+from flow import (ProfileReporter, check_mach, check_wall_arguments, couette_faces, couette_profile,   # noqa: E402
+                  couette_shear_rate, rest_plane, set_couette_faces, set_fluid_profile, sound_speed, wall_potential)
 
 DENSITY = 1000.0                   # kg/m^3, water: the default of --density
 STENCILS = ['NearestNode', 'Trilinear', 'ThreePoint', 'Keys']   # interpolation stencils of LBMForce
@@ -206,10 +207,7 @@ def parse_arguments():
                         help='continue from <prefix>.chk, appending to the output files, up to --steps')
     args = parser.parse_args()
     check_structure_arguments(parser, args)
-    cs = args.spacing/(math.sqrt(3)*args.dt)
-    if abs(args.velocity) > 0.1*cs:
-        parser.error('the faces move at Mach %.3f of the lattice: keep |--velocity| below 0.1 c_s = %.3f nm/ps'
-                     % (abs(args.velocity)/cs, 0.1*cs))
+    check_mach(parser, args.velocity, args.spacing, args.dt, 'the faces move')
     for side in args.box + [args.height]:
         if abs(round(side/args.spacing)*args.spacing - side) > 1e-9*side:
             parser.error('every side of the box must be a whole number of lattice spacings')
@@ -310,14 +308,6 @@ def motion_files(prefix, ranges):
     return [('%s_motion_%d.txt' % (prefix, k + 1), start, end) for k, (start, end) in enumerate(ranges)]
 
 
-def check_wall_arguments(parser, args):
-    """The default strength of the wall potential, and positive values."""
-    if args.wall_epsilon is None:
-        args.wall_epsilon = 125.0 if args.wall_potential == 'hertz' else 2.5
-    if args.wall_epsilon <= 0 or args.wall_sigma <= 0:
-        parser.error('--wall-epsilon and --wall-sigma must be positive')
-
-
 def select_platform(name, precision):
     """The named platform, or the fastest available one; the precision property on CUDA, OpenCL and HIP."""
     names = [name] if name else ['CUDA', 'OpenCL', 'Reference']
@@ -330,28 +320,6 @@ def select_platform(name, precision):
             continue
         properties = {'Precision': precision} if candidate in ('CUDA', 'OpenCL', 'HIP') else {}
         return platform, properties
-
-
-def wall_potential(kind, epsilon, sigma, lower, upper, height):
-    """A CustomExternalForce that pushes every particle away from the planes z = lower and z = upper (nm), between
-    which the particles belong; upper - lower is at most height, the side of the periodic box along z.
-
-    d is the distance of a particle from a plane, d1 = s - lower and d2 = upper - s, where s is z folded into the period
-    that starts halfway across the gap between upper and the image of lower, lower + height (between two open faces
-    the gap is empty; between bounce-back walls it is the solid plane), so that the potential is the same for every
-    periodic image of the particle:
-      wca     U(d) = 4 epsilon ((sigma/d)^12 - (sigma/d)^6) + epsilon for d < 2^(1/6) sigma, 0 beyond
-      hertz   U(d) = epsilon max(0, 1 - d/sigma)^(5/2)
-    epsilon in kJ/mol and sigma in nm.  Add the particles with addParticle(i, []); add the force to the System before
-    the LBMForce, which the centred drag requires to be the last force."""
-    energy = {'wca': 'step(rc - d1)*(4*eps*((sig/d1)^12 - (sig/d1)^6) + eps) + '
-                     'step(rc - d2)*(4*eps*((sig/d2)^12 - (sig/d2)^6) + eps)',
-              'hertz': 'eps*(max(0, 1 - d1/sig)^2.5 + max(0, 1 - d2/sig)^2.5)'}[kind]
-    force = mm.CustomExternalForce(energy + '; d1 = s - zlow; d2 = zhigh - s; s = z - Lz*floor((z - zfold)/Lz)')
-    for name, value in (('eps', epsilon), ('sig', sigma), ('rc', 2**(1/6)*sigma), ('zlow', lower), ('zhigh', upper),
-                        ('zfold', 0.5*(upper - height + lower)), ('Lz', height)):
-        force.addGlobalParameter(name, value)
-    return force
 
 
 def best_rotation(reference, current, weights):
@@ -423,29 +391,6 @@ class MotionReporter:
         print('%.3f %.6f %.6f %.6f %.6f %.8f %.8f %.8f %.8f %r' % (
             state.getTime().value_in_unit(unit.picosecond), *com, self._flow(com[2]), *quaternion(r), self._angle),
             file=self._out, flush=True)
-
-
-class ProfileReporter:
-    """Mean velocity u_x of the fluid on each plane of nodes along z, averaged over x and y."""
-
-    def __init__(self, file, interval, force, nodes, append=False):
-        self._interval = interval
-        self._force = force
-        self._nodes = nodes
-        self._out = open(file, 'a' if append else 'w')
-        if not append:
-            print('# time (ps), mean u_x (nm/ps) on the planes k = 0 ... %d' % (nodes[2] - 1), file=self._out)
-
-    def describeNextReport(self, simulation):
-        steps = self._interval - simulation.currentStep % self._interval
-        return {'steps': steps, 'periodic': None, 'include': []}
-
-    def report(self, simulation, state):
-        nx, ny, nz = self._nodes
-        density, velocity = self._force.getFluidFields(simulation.context)
-        u = np.array(velocity.value_in_unit(unit.nanometer/unit.picosecond))[:, 0].reshape(nz, ny*nx)
-        print('%.3f ' % state.getTime().value_in_unit(unit.picosecond) + ' '.join('%.5f' % m for m in u.mean(axis=1)),
-              file=self._out, flush=True)
 
 
 def truncate_pvd(file, lastTime):
@@ -533,7 +478,7 @@ def main():
     # The structure starts where the flow is at rest: z0 = (n_z - 1) dx/2, half a spacing below the middle of the
     # box, since the plates are at -dx and n_z dx.
     positions = cocomo2.centred(positions, box)
-    positions[:, 2] += 0.5*(nodes[2] - 1)*dx - 0.5*box[2]
+    positions[:, 2] += rest_plane(nodes[2], dx) - 0.5*box[2]
     restrained = cocomo2.restrained_particles(args.restrain, args.restrain_file, len(names))
     system = cocomo2.create_system(names, chains, float(box.min()), xi, pairs, restrained=restrained,
                                    positions=positions, restraint_k=args.restrain_k)
@@ -543,16 +488,14 @@ def main():
     masses = np.array([system.getParticleMass(i).value_in_unit(unit.dalton) for i in range(system.getNumParticles())])
     weights = masses/masses.sum()
     if args.wall_potential != 'none':                 # before the LBMForce, which must be the last force
-        wall = wall_potential(args.wall_potential, args.wall_epsilon, args.wall_sigma, -0.5*dx,
-                              (nodes[2] - 0.5)*dx, box[2])
+        wall = wall_potential(args.wall_potential, args.wall_epsilon, args.wall_sigma, *couette_faces(nodes[2], dx),
+                              box[2])
         for i in range(system.getNumParticles()):
             wall.addParticle(i, [])
         system.addForce(wall)
 
     v = args.velocity
-    def flow(z):
-        """The imposed Couette profile: -v at z = -dx, +v at z = n_z dx."""
-        return -v + 2*v*(z + dx)/((nodes[2] + 1)*dx)
+    flow = couette_profile(v, nodes[2], dx)
 
     fluctuations = not args.no_fluid_fluctuations and args.temperature > 0
     force = LBMForce()
@@ -566,11 +509,7 @@ def main():
     force.setFluidFluctuations(fluctuations)
     force.setDragScheme(getattr(LBMForce, args.drag))
     force.setInterpolationStencil(getattr(LBMForce, args.stencil))
-    force.setFluidMomentumRemovalFrequency(0)         # required with open faces
-    for face, sign in ((LBMForce.ZMin, -1.0), (LBMForce.ZMax, 1.0)):
-        force.setFaceBoundary(face, LBMForce.DensityVelocity)
-        force.setFaceVelocity(face, mm.Vec3(sign*v, 0, 0))
-        force.setFaceDensity(face, force.getFluidDensity())
+    set_couette_faces(force, v)
     for i in range(system.getNumParticles()):
         force.addParticle(i)
     system.addForce(force)                            # the last force of the System, as the centred drag requires
@@ -588,7 +527,7 @@ def main():
     simulation.context.setPositions(positions)
 
     dxl, dtl, tau = force.getLatticeParametersInContext(simulation.context)
-    rate = 2*v/((nodes[2] + 1)*dx)
+    rate = couette_shear_rate(v, nodes[2], dx)
     print('Platform %s; %d beads, %d elastic bonds; box %g x %g x %g nm, %d x %d x %d nodes' % (
         platform.getName(), len(names), len(pairs), *box, *nodes))
     print('Viscosity %g nm^2/ps (tau %.4f), %g K, friction %g 1/ps, %s drag%s' % (
@@ -597,10 +536,10 @@ def main():
     print('Lattice: dx %g nm, dt %g ps, tau %.4f; fluid density %g kg/m^3; %s stencil' % (
         dxl.value_in_unit(unit.nanometer), dtl.value_in_unit(unit.picosecond), tau, args.density, args.stencil))
     print('Faces at -/+ %g nm/ps along x (Mach %.4f): shear rate %.5f 1/ps, rotation of the flow %.5f rad/ps about y'
-          % (v, v/(dx/(math.sqrt(3)*args.dt)), rate, rate/2))
+          % (v, v/sound_speed(dx, args.dt), rate, rate/2))
     if args.wall_potential != 'none':
         print('Wall potential %s of the faces z = %g and %g nm: epsilon %g kJ/mol, sigma %g nm' % (
-            args.wall_potential, -0.5*dx, (nodes[2] - 0.5)*dx, args.wall_epsilon, args.wall_sigma))
+            args.wall_potential, *couette_faces(nodes[2], dx), args.wall_epsilon, args.wall_sigma))
 
     check_inputs(args, system, integrator)
     checkpointFile = args.output + '.chk'
@@ -616,11 +555,8 @@ def main():
         reference = simulation.context.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(
             unit.nanometer)
         np.save(args.output + '_reference.npy', reference)
-        # The fluid starts with the linear profile of the Couette flow, in lattice units.
-        k = np.arange(nodes[0]*nodes[1]*nodes[2])//(nodes[0]*nodes[1])
-        u = np.zeros((len(k), 3))
-        u[:, 0] = flow(k*dx)*args.dt/dx
-        force.setFluidState(simulation.context, equilibrium_deviation(np.ones(len(k)), u).ravel().tolist())
+        # The fluid starts with the linear profile of the Couette flow.
+        set_fluid_profile(force, simulation.context, flow, nodes, dx, args.dt)
 
     append = args.restart
     dcdFile = args.output + '.dcd'
@@ -652,7 +588,7 @@ def main():
         simulation.reporters.append(openmmlbm.LBMVTKReporter(args.output, args.vtk, force, append=append))
     simulation.step(max(0, args.steps - simulation.currentStep))
 
-    z0 = 0.5*(nodes[2] - 1)*dx
+    z0 = rest_plane(nodes[2], dx)
     for file, first, last in motion_files(args.output, ranges):
         motion = np.loadtxt(file, ndmin=2)
         if len(motion) > 0:

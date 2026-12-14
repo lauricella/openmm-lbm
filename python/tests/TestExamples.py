@@ -521,12 +521,13 @@ def test_poiseuille_restart(tmp_path):
 @pytest.mark.parametrize('kind', ['wca', 'hertz'])
 @pytest.mark.parametrize('lower, upper', [(-0.25, 5.75), (0.25, 5.75)], ids=['open faces', 'bounce-back walls'])
 def test_wall_potential(kind, lower, upper):
-    """The wall potential of shear.py and poiseuille.py: energy and force along z of particles near the two planes,
-    far from them and in other periodic images, against the formulas; nothing along x and y."""
-    sys.path.insert(0, os.path.join(EXAMPLES, 'cocomo'))
+    """The wall potential of fluid/flow.py (shear.py, poiseuille.py, opep/main.py): energy and force along z of
+    particles near the two planes, far from them and in other periodic images, against the formulas; nothing along x
+    and y."""
+    sys.path.insert(0, os.path.join(EXAMPLES, 'fluid'))
     import numpy as np
     import openmm as mm
-    from shear import wall_potential
+    from flow import wall_potential
     epsilon, sigma, height = 2.0, 0.5, 6.0
     z = np.array([lower + 0.15, lower + 0.45, 3.0, upper - 0.3, upper - 0.5, lower + 0.2 + height,
                   lower + 0.35 - 2*height, upper - 0.1 + height])
@@ -559,6 +560,38 @@ def test_wall_potential(kind, lower, upper):
     assert np.allclose(forces[:, 2], force, rtol=1e-9, atol=1e-9)
     assert np.all(forces[:, :2] == 0)
     assert energy > 0 and np.any(force > 0) and np.any(force < 0)
+
+
+def test_flow_profiles():
+    """The planes and the steady profiles of fluid/flow.py against their formulas: the Couette profile is -v and +v
+    one node beyond the faces and zero on the plane at rest, with the shear rate as slope; the Poiseuille profile is
+    the slip at the walls and v plus the slip on the centre line, with g = 8 nu v/H^2, and symmetric; the speed of
+    sound of the lattice and the Mach check."""
+    sys.path.insert(0, os.path.join(EXAMPLES, 'fluid'))
+    import argparse
+    import flow
+    nz, dx, v = 24, 0.5, 0.3
+    assert flow.couette_faces(nz, dx) == (-0.25, 11.75)
+    couette = flow.couette_profile(v, nz, dx)
+    assert abs(couette(-dx) + v) < 1e-15 and abs(couette(nz*dx) - v) < 1e-14
+    assert abs(couette(flow.rest_plane(nz, dx))) < 1e-15
+    assert abs((couette(3.0) - couette(1.0))/2.0 - flow.couette_shear_rate(v, nz, dx)) < 1e-14
+    walls = flow.channel_walls(nz, dx)
+    assert walls == (0.25, 11.75)
+    width, centre = walls[1] - walls[0], 0.5*(walls[0] + walls[1])
+    nu, tau = 0.696, 0.5 + 3*0.696*0.01/dx**2
+    g = flow.poiseuille_acceleration(nu, v, width)
+    assert abs(g - 8*nu*v/width**2) < 1e-15
+    poiseuille = flow.poiseuille_profile(g, nu, nz, dx, tau)
+    slip = g*dx**2*(16*(tau - 0.5)/2 - 3)/(24*nu)
+    assert abs(poiseuille(walls[0]) - slip) < 1e-15 and abs(poiseuille(walls[1]) - slip) < 1e-15
+    assert abs(poiseuille(centre) - (v + slip)) < 1e-14
+    assert abs(poiseuille(centre - 2.0) - poiseuille(centre + 2.0)) < 1e-14
+    assert abs(flow.sound_speed(0.5, 0.01) - 0.5/(3**0.5*0.01)) < 1e-12
+    parser = argparse.ArgumentParser()
+    flow.check_mach(parser, 2.88, 0.5, 0.01, 'the faces move')     # below 0.1 c_s = 2.887 nm/ps
+    with pytest.raises(SystemExit):
+        flow.check_mach(parser, 2.89, 0.5, 0.01, 'the faces move')
 
 
 def _three_chains(path):

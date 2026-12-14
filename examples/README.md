@@ -173,6 +173,44 @@ the amplitude of the wave then fluctuates around the same decay, by 0.002 to 0.0
 (the mean of eight runs follows $`U\exp(-\nu k^2 t)`$ within its error), and a run continued with `--load` draws new
 random numbers.
 
+### fluid/flow.py
+
+The walls and the imposed flows of `cocomo/shear.py` and `cocomo/poiseuille.py`, in one module that the scripts
+import: they add `fluid/` to the Python path, so keep `flow.py` there, next to `initial_state.py`, whose
+`equilibrium_deviation()` it uses. The flows are along $`x`$ and sheared along $`z`$; $`x`$ and $`y`$ stay periodic.
+
+- **Couette flow between two open faces.** `set_couette_faces(force, velocity)` makes `ZMin` and `ZMax` of an
+  `LBMForce` `DensityVelocity` faces at the density of the fluid (set it first), moving with $`-v`$ and $`+v`$ along
+  $`x`$, and turns off the removal of the momentum of the fluid, as open faces require.
+  `couette_profile(velocity, nodes_z, spacing)` returns the steady profile
+  $`u_x(z) = -v + 2v(z + \Delta x)/((n_z + 1)\Delta x)`$, $`\mp v`$ one node beyond the faces;
+  `couette_shear_rate(velocity, nodes_z, spacing)` is its slope, `rest_plane(nodes_z, spacing)` the height
+  $`(n_z - 1)\Delta x/2`$ where it is zero, and `couette_faces(nodes_z, spacing)` the planes $`-\Delta x/2`$ and
+  $`(n_z - 1/2)\Delta x`$ that bound the particles.
+- **Poiseuille channel.** `set_poiseuille_channel(force, acceleration, nodes)` makes the plane of nodes $`k = 0`$
+  solid (bounce-back walls) and sets the body acceleration $`g`$ along $`x`$, keeping the momentum that it gives to
+  the fluid. `channel_walls(nodes_z, spacing)` gives the wall planes $`\Delta x/2`$ and $`(n_z - 1/2)\Delta x`$,
+  `poiseuille_acceleration(viscosity, velocity, width)` the acceleration $`g = 8\nu v/H^2`$ of a speed $`v`$ on the
+  centre line of a channel $`H`$ wide, and `poiseuille_profile(acceleration, viscosity, nodes_z, spacing, tau)` the
+  steady profile of the scheme with the slip of the walls ([cocomo/poiseuille.py](#cocomopoiseuillepy)), with
+  $`\tau`$ from `getLatticeParametersInContext()`.
+- **The starting fluid.** `set_fluid_profile(force, context, flow, nodes, spacing, dt, solid_plane=False)` starts the
+  fluid with the velocity $`u_x`$ = `flow(z)` on every plane of nodes (`setFluidState()`, the equilibrium
+  populations); with `solid_plane=True` the solid plane of the channel holds no fluid.
+- **Walls.** `wall_potential(kind, epsilon, sigma, lower, upper, height)` is the repulsive potential `wca` or `hertz`
+  of the planes `lower` and `upper` on the particles, an OpenMM `CustomExternalForce` (formulas in
+  [cocomo/shear.py](#cocomoshearpy), Wall potential); `check_wall_arguments(parser, args)` gives the default strength
+  of `--wall-epsilon` (2.5 kJ/mol for `wca`, 125 for `hertz`) and stops a script whose strength or range is not
+  positive.
+- **Speed.** `sound_speed(spacing, dt)` is the speed of sound of the lattice, $`c_s = \Delta x/(\sqrt{3}\,\Delta t)`$,
+  and `check_mach(parser, velocity, spacing, dt, what)` stops a script whose flow is faster than `MACH_LIMIT` times
+  $`c_s`$ (0.1).
+- **Reporters.** `ProfileReporter(file, interval, force, nodes, append=False)` writes the time and the mean velocity
+  $`u_x`$ of the fluid on each plane of nodes along $`z`$; `FlowTemperatureReporter(file, interval, force, flow,
+  height, append=False)` writes the step, the time and the temperature of the coupled particles from their
+  velocities relative to `flow` at their height, with the velocity that has the right temperature for the drag scheme
+  (as `openmmlbm.LBMTemperatureReporter`).
+
 ### cocomo/diffusion.py and cocomo/msd.py
 
 A coarse-grained protein diffuses in a box of fluid. The model is COCOMO2
@@ -317,8 +355,8 @@ python $EX/cocomo/shear.py --velocity 0.5 --steps 1000000 --output shear
   boundary. `--box LX LY` gives the sides along $`x`$ and $`y`$: the protein interacts through the fluid with its
   periodic images at that distance.
 - **Wall potential.** The faces neither reflect the beads nor push them back. `--wall-potential wca` or `hertz` adds a
-  repulsive potential of the two faces on every bead, an OpenMM `CustomExternalForce` (`wall_potential()` in the
-  script), with $`d`$ the distance of the bead from the face, $`z + \Delta x/2`$ from `ZMin` and
+  repulsive potential of the two faces on every bead, an OpenMM `CustomExternalForce` (`wall_potential()` of
+  [fluid/flow.py](#fluidflowpy)), with $`d`$ the distance of the bead from the face, $`z + \Delta x/2`$ from `ZMin` and
   $`(n_z - 1/2)\Delta x - z`$ from `ZMax`:
   - `wca`: $`U(d) = 4\varepsilon[(\sigma/d)^{12} - (\sigma/d)^6] + \varepsilon`$ for $`d < 2^{1/6}\sigma`$, zero beyond:
     impenetrable;
@@ -396,8 +434,8 @@ python $EX/cocomo/poiseuille.py --position -10        # 10 nm below the centre l
   default, and `--no-fluid-fluctuations` turns its fluctuations off (`shear.py`, Fluctuations of the fluid).
 - **Output.** The other files are those of `shear.py`: motion (centre of mass, flow at its height, rotation),
   profile of the fluid every `--profile` steps (the solid plane has zero velocity), trajectory, checkpoints with
-  `--restart`, and `--vtk N` for ParaView. `poiseuille.py` takes the reporters from `shear.py`, which must stay next
-  to it.
+  `--restart`, and `--vtk N` for ParaView. `poiseuille.py` takes the motion reporter from `shear.py`, which must stay
+  next to it, and the walls, the flow and the other reporters from [fluid/flow.py](#fluidflowpy).
 
 ### Several proteins in one structure
 

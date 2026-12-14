@@ -5,6 +5,17 @@ versions the API may still change.
 
 ## Unreleased
 
+### Examples
+- `fluid/flow.py`: the walls and the imposed flows that `cocomo/shear.py` and `cocomo/poiseuille.py` had in their own
+  code, as reusable functions: the Couette faces and profile (`set_couette_faces()`, `couette_profile()`,
+  `couette_shear_rate()`, `rest_plane()`, `couette_faces()`), the Poiseuille channel and profile
+  (`set_poiseuille_channel()`, `channel_walls()`, `poiseuille_acceleration()`, `poiseuille_profile()`), the starting
+  fluid (`set_fluid_profile()`), the wall potential (`wall_potential()`, `check_wall_arguments()`), the Mach check
+  (`sound_speed()`, `check_mach()`) and the reporters `ProfileReporter` and `FlowTemperatureReporter`. The two
+  scripts use it and give the same results, bit for bit, on Reference (every output file of six runs and two
+  restarts, apart from the date in the header of the trajectory). New test `test_flow_profiles`;
+  `test_wall_potential` takes the potential from `flow.py`.
+
 ### Documentation
 - `examples/README.md` describes every option of the examples. The options common to the simulation scripts now
   include the time step (`--dt`), the lattice spacing (`--spacing`), the friction (`--friction`) and the steps between
