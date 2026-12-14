@@ -3,7 +3,13 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## Unreleased
+## 0.6.10 (2026-12-14)
+
+The OPEP8 example in a Couette or a Poiseuille flow between walls, the walls and flows of the examples in a module of
+their own, every option and reusable function of the examples in the documentation, and a restart with VTK files
+corrected. The library of the plugin, its C++ code and its Python wrapper, is that of version 0.6.8: the results of
+the plugin are the same. Without the new options the scripts give the runs of 0.6.9, file by file, apart from the
+collection of VTK files at a restart of `cocomo/diffusion.py` and `opep/main.py`.
 
 ### Examples
 - `fluid/flow.py`: the walls and the imposed flows that `cocomo/shear.py` and `cocomo/poiseuille.py` had in their own
