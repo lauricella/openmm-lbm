@@ -18,7 +18,7 @@ plugin prints them.
 | Time step $`\Delta t`$ | 0.01 ps (10 fs) | the time step of the coarse-grained model; it is also the lattice time step |
 | Box | a whole number of $`\Delta x`$ along each side; at least 3 times the size of the protein and 2 times the cutoff of the nonbonded forces | the box is periodic: a protein feels its images through the fluid |
 | Kinematic viscosity | that of water at the temperature of the run: 1.0035 nm²/ps at 20 °C ($`\tau = 0.62`$ with the values above), 0.893 nm²/ps at 25 °C, 0.696 nm²/ps at 37 °C; or larger | $`\tau = 3\nu\Delta t/\Delta x^2 + \tfrac12`$ must stay between about 0.505 and 2, and below about 1.7 with coupled particles and the explicit drag ([relaxation time](#relaxation-time)) |
-| Friction | 5 to 10 /ps, so that $`\text{friction}\times\Delta t = 0.05`$ to 0.1 | with the explicit drag (the default) $`\text{friction}\times\Delta t`$ must be below 1 (warning) and below 2 (stability), at 0.1 or below it is accurate; for larger values use the centred drag ([choosing the drag](#choosing-the-drag)) |
+| Friction | 5 to 10 /ps, so that $`\text{friction}\times\Delta t = 0.05`$ to 0.1 | with the explicit drag (the default) a warning is printed above $`\text{friction}\times\Delta t = 1`$, and the drag is unstable above 2, or already below 1 for heavy beads or several beads at a node; at 0.1 or below it is accurate; for larger values use the centred drag ([choosing the drag](#choosing-the-drag)) |
 | Temperature | that of the simulation, e.g. 298 K; 0 K for a run without noise | the fluid is the thermostat of the coupled particles: no other thermostat. Always set it: the default is 300 K. At 0 K there is no random force and no fluctuation, while the drag stays |
 | Integrator | `VerletIntegrator(dt)` | friction and random force are part of `LBMForce` |
 | Removal of the fluid momentum | every step (the default) | keeps the system at rest; set 0 for flows driven by a body force, and with open faces |
@@ -65,9 +65,11 @@ Node $`(i, j, k)`$ has index $`i + n_x(j + n_y k)`$: $`i`$ varies fastest. All p
 
 - the fields returned by `getFluidFields()`;
 - the solid nodes passed to `setSolidNodes()`;
-- the state returned by `getFluidState()`, which holds 19 values per node.
+- the state returned by `getFluidState()`, which holds 19 values per node, one population after the other
+  (`[q*numNodes + node]`).
 
-Reshaped to `(nz, ny, nx)`, a list becomes an array indexed as `[k, j, i]`:
+Reshaped to `(nz, ny, nx)`, a list becomes an array indexed as `[k, j, i]`; the state reshapes to
+`(19, nz, ny, nx)`, indexed as `[q, k, j, i]`:
 
 ```python
 import numpy as np
@@ -186,9 +188,10 @@ fluctuations).
 
 **With the explicit drag, coupled particles need $`\tau`$ below about 1.7.** With the explicit drag at the nearest
 node, the hydrodynamic part of the mobility of a particle decreases as $`\tau`$ grows. At $`\tau = 1.7`$ it is about
-15% of its value at $`\tau = 1.1`$, and above $`\tau = 1.79`$ it is negative: particles then move less than a
-Langevin particle with the same friction. A warning is printed when a Context with coupled particles and the
-explicit drag has $`\tau > 1.7`$. With the centred drag this part stays positive at every $`\tau`$, but it grows
+15% of its value at $`\tau = 1.1`$, and above $`\tau = 1.79`$ it is negative: particles then respond less to a force
+than a Langevin particle with the same friction. A warning is printed when a Context with coupled particles and the
+explicit drag has $`\tau > 1.7`$, except with the three-point stencil, whose hydrodynamic part stays positive. With
+the centred drag this part stays positive at every $`\tau`$, but it grows
 with $`\tau`$ ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms), self-mobility).
 
 ## Choosing the drag
@@ -200,7 +203,7 @@ Context is created.
 | | `LBMForce.Explicit` (default) | `LBMForce.Centered` |
 |---|---|---|
 | Velocities compared | particle half a step before the force, fluid before the force | particle and fluid at the time of the force |
-| Stability | $`\text{friction}\times\Delta t < 2`$ for one particle; with $`M`$ the mass of the particles at a node and $`m_c`$ that of the fluid in a cell, $`\text{friction}\times\Delta t\,(1 + M/m_c)/2 < 1`$ | any friction |
+| Stability | $`\text{friction}\times\Delta t < 2`$ is necessary, and the bound decreases with the mass of the particles at a node, $`M`$: it lies between 2 and the conservative bound $`2/(1 + M/m_c)`$, with $`m_c`$ the mass of the fluid in a cell (measured at $`\tau = 0.62`$: about 1.4 for one bead of 100 Da, 0.3 for one of 1000 Da, 0.6 for three beads of 130 Da at a node); the warning is printed only above 1 | any friction |
 | Velocity with the right temperature | full step: the temperature of `StateDataReporter` | half step: the velocities of the State; `StateDataReporter` reports less |
 | Requirements | none | `LBMForce` is the last force of the System; no virtual sites |
 | Cost on a GPU | | 0 to 6% more |
@@ -216,8 +219,9 @@ $`\text{friction}\times\Delta t`$ up to about 0.1, it reproduces the results of 
 reports is right, and its particles are the closest to $`T`$ (below).
 
 **Use the centred drag** when the explicit drag is unstable: large friction, or several heavy beads at a node. With
-beads of 130 Da, $`\Delta x = 0.5`$ nm and $`\Delta t = 0.01`$ ps, three or four beads at a node make the explicit
-drag unstable already for friction above 26 to 32/ps. The centred drag is stable for any friction.
+beads of 130 Da, $`\Delta x = 0.5`$ nm, $`\Delta t = 0.01`$ ps and $`\tau = 0.62`$, three or four beads at a node
+make the explicit drag unstable already for friction above about 60 and 50/ps (measured at 0 K on the Reference
+platform), where no warning is printed. The centred drag is stable for any friction.
 
 With the centred drag measure the temperature with `openmmlbm.LBMTemperatureReporter`, which uses the
 velocity that has the right temperature for each drag
@@ -282,8 +286,11 @@ body force it equals $`\mathbf j/\rho`$. The Mach number uses $`\mathbf j/\rho`$
 The Mach number $`\mathrm{Ma} = \lvert\mathbf u\rvert/c_s`$ compares the speed of the fluid with the lattice sound
 speed. The model is a weakly compressible fluid: density fluctuations grow as $`\mathrm{Ma}^2`$ and the viscous
 stress has an error of order $`\mathrm{Ma}^3`$. For accurate results $`\mathrm{Ma}`$ should stay below about 0.1. In
-the target applications it is between 1e-3 and 1e-2: a 100 Da bead at 298 K with $`\Delta x = 0.5`$ nm and
-$`\Delta t = 0.01`$ ps gives $`\mathrm{Ma} = 5\times10^{-3}`$.
+the target applications it is between 1e-3 and 1e-2: with $`\Delta x = 0.5`$ nm and $`\Delta t = 0.01`$ ps the
+thermal velocity of a 100 Da bead at 298 K along one axis is $`5\times10^{-3}`$ times the sound speed, and the fluid
+it drives moves slower. With fluid fluctuations the thermal velocities of the nodes count too: the largest over the
+lattice is about 0.03 times the sound speed for water at 300 K with these $`\Delta x`$ and $`\Delta t`$
+([theory.md](../theory.md#6-stability-checks-implemented)).
 
 The plugin checks the largest Mach number of the fluid every 100 lattice steps. If it exceeds 0.3,
 the step raises an exception that reports the step and the value. Both numbers can be changed:

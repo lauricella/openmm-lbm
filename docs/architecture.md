@@ -116,7 +116,9 @@ the corresponding OpenMM platform is available. For example, `libOpenMMLBMCUDA` 
 
    With the exchange of the halo of the density or the velocity, `packFields` (one thread per node sent) copies
    $`\rho - 1`$ and $`\mathbf j`$ of the nodes of the block in the halo of other ranks into a buffer, at the end of the
-   lattice step, when the Context is created and when the state is set. When the populations are uploaded in parts
+   lattice step, when the Context is created and when the state is set. With the domain decomposition and coupled
+   particles the same kernel packs the moments of the coupling halo before every coupling
+   (`exchangeCouplingHalo()`), which `unpackCouplingHalo` then places. When the populations are uploaded in parts
    (more than 2 GB, `docs/theory.md` section 8), `copyPart` copies each part from a smaller array into its place.
    With the domain decomposition `computeFluidCenterVelocity` writes the four sums of the block, which the host adds
    in rank order and uploads as $`\mathbf u_{\mathrm{cm}}`$.
@@ -195,7 +197,8 @@ the corresponding OpenMM platform is available. For example, `libOpenMMLBMCUDA` 
    six faces and from version 6 the interpolation stencil; version 1 is read as the explicit drag, versions 1 and 2 as
    without fluctuations, versions 1 to 3 as with bounce-back walls, versions 1 to 4 as with periodic faces, versions 1
    to 5 as with the nearest node), to the kernel, which writes its state as it is. The
-   common kernel writes the size of its floating point type (a checkpoint is refused in another precision), whether the
+   common kernel writes the size of its floating point type (a checkpoint of single precision is refused in mixed or
+   double precision and the reverse, while mixed and double precision, both in double, are not told apart), whether the
    random numbers of the next step are already drawn and whether the fluid has advanced, then the populations, those
    random numbers and the wall momentum of the particles, of the solid nodes and of the nodes of regularized walls. The
    Reference kernel writes the populations, the random numbers of the next step, the wall momentum and its SFMT

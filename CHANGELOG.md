@@ -20,6 +20,27 @@ versions the API may still change.
   $`\omega`$ and the ghost moments with frequency 1 as the collision operator of Ladd, and vanishes at
   $`\tau = 7/8`$ as found by Ladd and Verberg (new reference 32); the explanation as a two-relaxation-time scheme with
   odd moments at frequency 1 is removed. Same comment in `tests/TestLBMFluid.h`.
+- A review of the documentation against the code, with the statements that did not hold corrected:
+  - `Density` faces: their density holds closer to the face node than the imposed values of the other faces (a
+    hydrostatic balance over 15.6 instead of 17 nodes in a box of 16), and their time filter changes the steady flow
+    where the face node does not have the density of the face; the staggered momentum is conserved only without
+    forces and with an even number of nodes;
+  - explicit drag: the fluid before the step is half a step back only with respect to the force on its node; the
+    real stability bound decreases with the mass of the particles at a node and lies between that of a closed cell
+    and 2 (measured: about 1.4 for one bead of 100 Da, 0.3 for one of 1000 Da), where no warning is printed below
+    $`\gamma\Delta t = 1`$; the kinetic temperature without fluid fluctuations follows the instantaneous response of
+    the fluid, not the steady self-mobility;
+  - with a fluctuating fluid outside $`0.586 \le \tau \le 3.41`$ the fluid next to regularized walls and
+    `DensityVelocity` faces is too hot (14% at $`\tau = 0.55`$, 70% at 0.52), not slightly away from equilibrium; the
+    interval is a limit of the construction of the random part; the Mach number check also sees the thermal
+    velocities of the nodes; the `NVE` scheme keeps the fluctuations of the fluid;
+  - checkpoints: format version 6 with the interpolation stencil, and mixed and double precision not told apart;
+    positions in mixed precision change only in their last bits; $`\tau`$ is printed only in warnings; with an
+    interpolation stencil a particle between an open face and the first node is coupled to the opposite face; the
+    32-bit limit counts one layer of halo nodes, two with Keys on the GPU platforms, and on the Reference platform it
+    applies to the whole lattice;
+  - smaller corrections in `docs/theory.md`, `docs/architecture.md`, `api_reference.md`, `glossary.md`,
+    `interpolation.md`, `lattice.md`, `troubleshooting.md` and the README, and the authors of references 3 and 4.
 
 ## 0.6.10 (2026-12-14)
 

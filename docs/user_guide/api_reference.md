@@ -14,9 +14,10 @@ physical quantities: the kinematic viscosity with
 [`setKinematicViscosity()`](#setkinematicviscosityviscosity-getkinematicviscosity), in nm²/ps, and the temperature
 with [`setTemperature()`](#settemperaturetemperature-gettemperature), in K. Set both in every script, also when the
 defaults (1.0035 nm²/ps, 300 K) would do and also for a run without noise, which is a run at 0 K. The parameters of
-the lattice Boltzmann method are not inputs: the relaxation time $`\tau`$ and $`k_BT`$ in lattice units follow from
-the viscosity, the temperature, the lattice spacing and the time step. The plugin prints them when the Context is
-created, and `getLatticeParametersInContext()` returns $`\tau`$.
+the lattice Boltzmann method are not inputs: the relaxation time $`\tau`$ follows from the viscosity, the lattice
+spacing and the time step, and $`k_BT`$ in lattice units from the temperature, the fluid density, the lattice spacing
+and the time step. `getLatticeParametersInContext()` returns $`\tau`$; the plugin prints $`\tau`$ only in its
+warnings, and $`k_BT`$ in lattice units when the fluid fluctuates at a temperature above zero.
 
 - [Summary](#summary)
 - [Lattice](#lattice)
@@ -84,7 +85,10 @@ The plugin indexes the nodes and the populations with 32-bit integers. The latti
 and a domain at most 113025455 nodes, counting the layers of halo nodes along the divided axes (its 19 populations must
 have fewer than $`2^{31}`$ entries): $`480^3`$ nodes fit in one domain, $`490^3`$ do not. With one domain the domain
 is the whole lattice. A larger lattice or domain is an error when the Context is created; dividing the lattice into
-more domains (`setDomainDecomposition()`, below) lifts the limit on the domain.
+more domains (`setDomainDecomposition()`, below) lifts the limit on the domain on the GPU platforms, while on the
+Reference platform every rank stores the whole lattice, which must then hold at most 113025455 nodes. The check counts
+one layer of halo nodes; with the Keys stencil the GPU platforms store two, so a domain within a few layers of the
+limit can exceed it without an error.
 
 See [the lattice](lattice.md#geometry) for the geometry and the numbering of the nodes.
 
@@ -186,7 +190,8 @@ Whether the density, and the velocity, of the halo of each domain is exchanged:
 the layer one node thick around the domain, edges and corners included, whose nodes belong to the neighbouring ranks.
 When it is on, every rank receives at the end of every step the fields of its halo from their owners, so that
 `getFluidFields(context, halo=True)` returns them, for example to compute gradients on the domain of the rank without
-other communication. Both are off by default: each costs one message to every neighbouring rank per step. With one
+other communication. Both are off by default: with either or both on, every rank sends one message to every
+neighbouring rank per step. With one
 domain nothing is exchanged, and the halo comes from the nodes of the lattice across the periodic boundaries. They are
 fixed when the Context is created (`getDensityHaloExchange()`, `getVelocityHaloExchange()`) and serialized with the
 force.
@@ -207,7 +212,7 @@ The default 1.0035 nm²/ps is water at 20 °C; water is 0.893 nm²/ps at 25 °C 
 positive. With the lattice spacing $`\Delta x`$ and the time step $`\Delta t`$ it fixes the relaxation time
 $`\tau = 3\nu\Delta t/\Delta x^2 + \tfrac12`$; a warning is printed if $`\tau`$ is outside [0.505, 2] (see
 [relaxation time](lattice.md#relaxation-time)). The viscosity is the input for the fluid: there is no setter for
-$`\tau`$, which the Context prints and `getLatticeParametersInContext()` returns. To bring $`\tau`$ into its range,
+$`\tau`$, which `getLatticeParametersInContext()` returns. To bring $`\tau`$ into its range,
 change $`\Delta x`$ or $`\Delta t`$ and keep the viscosity of the fluid you simulate.
 
 ## Driving and initial state
@@ -326,7 +331,8 @@ It is the momentum given to the walls, divided by the time step, by:
   to the walls are fluid nodes like the others: the reaction there stays in the fluid.
 
 It is zero before the first step and without solid nodes. With it, the total momentum of particles, fluid and walls
-is conserved. In a steady flow driven by a body acceleration $`\mathbf g`$ it equals $`\mathbf g`$ times the mass of
+is conserved when the removal of the fluid momentum is off, without body force and open faces. In a steady flow driven
+by a body acceleration $`\mathbf g`$ it equals $`\mathbf g`$ times the mass of
 the fluid. It is the total over all solid nodes: the force on each wall separately is not available. It does not
 advance the fluid.
 
@@ -402,7 +408,10 @@ True Vec3(x=0.0, y=0.1, z=0.0) nm/ps
   Bounce-back is never applied across an open face.
 - **The body acceleration** (`setBodyAcceleration()`) still acts on all the fluid.
 - **Particles** still live in OpenMM's periodic box: a particle that crosses an open face reappears on the
-  opposite side, and it is coupled to the fluid there. The faces neither reflect the particles nor push them back.
+  opposite side, and it is coupled to the fluid there. With the nearest node this happens at the plane of the face,
+  half a node beyond the last node; with an interpolation stencil the coordinate is folded into the box first, so a
+  particle between the first face and the first node is already coupled to the last nodes of the opposite face. The
+  faces neither reflect the particles nor push them back.
   Keep coupled particles away from the open faces, with a box large enough or with a repulsive wall potential (below).
   With an interpolation stencil the stencil stops at the last nodes
   ([interpolation.md](interpolation.md#4-what-the-plugin-does-with-the-weights)).
@@ -454,7 +463,8 @@ pair of faces or walls perpendicular to z, add a repulsive potential of OpenMM t
 - Hertz, soft: $`U(d) = \varepsilon\,\max(0, 1 - d/\sigma)^{5/2}`$, at most $`\varepsilon`$, so a particle pushed
   hard can still cross.
 
-Two open faces along z lie at $`z = -\Delta x/2`$ and $`(n_z - 1/2)\Delta x`$; bounce-back walls on the solid plane
+Two open faces along z lie at $`z = -\Delta x/2`$ and $`(n_z - 1/2)\Delta x`$ (with an interpolation stencil keep
+the particles also beyond $`z = 0`$, see Particles above); bounce-back walls on the solid plane
 $`k = 0`$ of a periodic lattice at $`z = \Delta x/2`$ and $`(n_z - 1/2)\Delta x`$. The coordinate is first folded into
 one period of the box, so that the potential is the same for every periodic image of the particle, which the GPU
 platforms may keep instead of the coordinate given to the Context. For the two faces of an 8-node lattice:
@@ -559,11 +569,12 @@ Scheme of the coupling:
   switched on.
 
 To run without noise, set the temperature to 0 rather than choosing `NVE`: at 0 K the Euler-Maruyama scheme has
-no random force and the fluid no fluctuations, the drag stays, and the run is the same as with `NVE`, bit for bit.
+no random force and the fluid no fluctuations, the drag stays, and the run is the same as with `NVE` without fluid
+fluctuations, bit for bit.
 `NVE` is for particles without random force in a fluid that fluctuates at a temperature above zero.
 
-With the removal of the fluid momentum switched off (`setFluidMomentumRemovalFrequency(0)`), the total momentum is
-conserved with both schemes; the kinetic energy is dissipated by the drag and by
+With the removal of the fluid momentum switched off (`setFluidMomentumRemovalFrequency(0)`), without body force and
+open faces, the total momentum is conserved with both schemes; the kinetic energy is dissipated by the drag and by
 the viscosity of the fluid ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms)).
 The scheme is saved with the force by `XmlSerializer`. It can be changed in a Context with
 `updateParametersInContext()`.
@@ -705,7 +716,8 @@ With the fluctuating fluid **use the centred drag**
 [`LBMTemperatureReporter`](#openmmlbmlbmtemperaturereporterfile-reportinterval-force): the coupled particles then
 have the set temperature, their diffusion coefficient contains the hydrodynamic contribution of the thermal flows,
 and the Einstein relation holds. With the explicit drag the particles are too hot, by about
-$`\gamma\Delta t\,m/(2m_c)`$, and a warning on stderr says so when the Context is created (measured: 14% for beads
+$`\gamma\Delta t\,m/(2m_c)`$, and a warning on stderr says so when the Context is created (with the `EulerMaruyama`
+scheme at a temperature and friction above zero) (measured: 14% for beads
 of 100 Da with friction 10/ps and $`\Delta t = 0.02`$ ps, 56% for beads of 1000 Da with friction 10/ps and
 $`\Delta t = 0.01`$ ps; [choosing the drag](lattice.md#choosing-the-drag)). Keep $`\tau`$ at 0.505 or above: closer
 to 1/2 the fluctuating fluid becomes unstable (at $`\tau \le 0.501`$ with $`k_BT = 1/3000`$ in lattice units, at
@@ -804,7 +816,9 @@ With the domain decomposition they work on the domain of the rank, 19 numbers pe
 `getFluidFields()`, and every rank must call `setFluidState()`. With `gather=True` rank 0 receives the state of the
 whole lattice and the other ranks an empty list; with `scatter=True` rank 0 passes the state of the whole lattice and
 the state passed by the other ranks (for example `None`) is ignored. Both are collective, and with one domain they do
-what the calls without them do. The whole state of $`128^3`$ nodes takes 320 MB, of $`512^3`$ nodes 20 GB.
+what the calls without them do. The whole state of $`128^3`$ nodes takes 320 MB as an array of doubles, of $`512^3`$
+nodes 20 GB; `getFluidState()` returns it as a Python list of floats, about four times larger until it is converted
+to a NumPy array.
 Together they save and restore the fluid, which is not part of OpenMM checkpoints. To save and continue a
 whole run use the [checkpoints](#checkpoints) instead: they also keep the random numbers. Unlike checkpoints,
 the fluid state does not depend on the platform: it can move a fluid from one platform to another
@@ -860,12 +874,15 @@ Output:
 bytes b'LBMCKPT1'
 ```
 
-Errors: a checkpoint written on another platform, with another precision, for a different grid size,
+Errors: a checkpoint written on another platform, in single precision loaded in mixed or double precision or the
+reverse, for a different grid size,
 number of coupled particles, drag scheme, interpolation stencil, wall scheme, types of the faces
 (`setFaceBoundary()`) or switch of the
-fluid fluctuations, by a newer version of the plugin, or data that are not a
+fluid fluctuations, by a version of the plugin with a newer checkpoint format, or data that are not a
 checkpoint or are damaged or truncated, make `loadCheckpoint()` raise an exception
-([troubleshooting](troubleshooting.md)). A checkpoint of version 0.1.0 has no drag scheme in its header,
+([troubleshooting](troubleshooting.md)). Mixed and double precision, which both store the fluid in double, are not
+told apart: load a checkpoint of the force only with the precision that wrote it. A checkpoint of version 0.1.0 has no
+drag scheme in its header,
 and loads only in a Context with the explicit drag; checkpoints of versions 0.1 and 0.2 load only in a Context
 without fluid fluctuations, with the `BounceBack` wall scheme and with periodic faces; checkpoints of versions 0.1
 to 0.4 load only in a Context with the nearest node. The velocities and densities
@@ -892,14 +909,15 @@ them. The file holds:
 Loaded with the **same decomposition**, each rank takes its own OpenMM checkpoint and its own part, and the run
 continues exactly, bit for bit, also with the fluctuating fluid. With **another decomposition**, or another number of
 ranks, the fluid is restored exactly and the particles from their State (positions, velocities, box, time, step count),
-exactly in double precision; in mixed and single precision OpenMM keeps the positions in float, wrapped into the box, so
-the position of a particle that has left the box is set again rounded to float. The random number generators cannot be
+exactly in double precision; in single precision OpenMM keeps the positions in float, wrapped into the box, so the
+position of a particle that has left the box is set again rounded to float, and in mixed precision it keeps a float and
+a float correction, so such a position changes only in its last bits. The random number generators cannot be
 restored: they belong to the Context of each rank (OpenMM's generator on the GPU platforms), and a rank of the new
 decomposition has no counterpart in the old one. Each rank then keeps the generator of its new Context, seeded with the
 seed of the force and its rank ([`setRandomNumberSeed()`](#setrandomnumberseedseed-getrandomnumberseed)): a run with
 fluctuations or at a temperature continues with new random numbers, statistically equivalent, and a run without random
 numbers (no fluctuations, temperature zero) continues as the uninterrupted one: exactly in double precision, to rounding
-in mixed and single precision, where OpenMM rebuilds its float representation of the positions, whose last bits may
+in mixed and single precision, where OpenMM rebuilds its representation of the positions, whose last bits may
 differ. Choose a new seed, or 0 (a new one at every run), so that the new numbers do not repeat those of the start of
 the run. The force on the walls ([`getWallForce()`](#getwallforcecontext)) is zero until the next step in that case.
 
@@ -923,8 +941,9 @@ both checkpoints: OpenMM's (`context.createCheckpoint()`) and the force's (`forc
 version 0.3. With more than one domain `saveCheckpoint()` writes the file of
 [`saveCheckpointFile()`](#savecheckpointfilecontext-file-loadcheckpointfilecontext-file), and every rank must call it.
 `saveCheckpoint()` writes to `file + '.tmp'` and then renames it, so an interrupted write never damages an existing
-checkpoint. `loadCheckpoint()` reads both kinds of file and restores positions, velocities, box, time, step count and
-random numbers, and the fluid; it raises `ValueError` if the file is not a checkpoint, or is a truncated file of one
+checkpoint. `loadCheckpoint()` reads both kinds of file and restores positions, velocities, box, time, step count,
+the fluid and, with the same decomposition, the random numbers; it raises `ValueError` if the file is not a
+checkpoint, or is a truncated file of one
 domain. A file of one domain loads only in a Context with one domain: to continue a run of one domain with several,
 write its checkpoint with `force.saveCheckpointFile()`.
 
@@ -1015,9 +1034,11 @@ Invalid settings raise a Python `Exception` with the messages listed in
 [troubleshooting](troubleshooting.md#error-messages), most of them when the Context is created (for example open
 faces with the removal of the fluid momentum, or a single open face on an axis). Some conditions only print a
 warning on stderr: a relaxation time outside [0.505, 2]; with coupled particles and the explicit drag,
-$`\tau > 1.7`$ (not with the three-point stencil), $`\gamma\Delta t > 1`$, and fluid fluctuations (the particles are
-then too hot); fluctuations of the fluid larger than those validated, $`k_BT`$ above 1/3000 in lattice units
+$`\tau > 1.7`$ (not with the three-point stencil), $`\gamma\Delta t > 1`$, and fluid fluctuations with the
+`EulerMaruyama` scheme at a temperature and friction above zero (the particles are then too hot); fluctuations of the
+fluid larger than those validated, $`k_BT`$ above 1/3000 in lattice units
 ([`setFluidFluctuations()`](#setfluidfluctuationsfluctuations-getfluidfluctuations)); and, with fluid fluctuations,
 regularized walls or `DensityVelocity` faces with $`\tau`$ outside $`[0.586, 3.41]`$, where the fluid next to them is
-slightly away from equilibrium ([open faces](#open-faces)). With the domain decomposition
+too hot, by 14% at $`\tau = 0.55`$ and 70% at $`\tau = 0.52`$ on the first plane
+([theory.md](../theory.md#7-fluctuating-fluid-implemented-on-all-platforms), section 7). With the domain decomposition
 only rank 0 prints them.

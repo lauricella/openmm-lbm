@@ -46,13 +46,15 @@ the GPUs (up to 41% shorter steps with many particles), and version 0.5.1 the do
 particles, both with the same results (in one case on CUDA up to rounding, see the CHANGELOG). New in version 0.5.0: the
 interpolation stencils of the coupling, trilinear, three-point and Keys (`setInterpolationStencil()`, [step by
 step](docs/user_guide/interpolation.md)); open faces with both the density and the velocity imposed (`DensityVelocity`);
-with a fluctuating fluid, regularized walls and `DensityVelocity` faces exactly at equilibrium, while `Density` faces
-are refused; see the [CHANGELOG](CHANGELOG.md), the [user guide](docs/user_guide/README.md#what-works-in-this-version)
-and `docs/validation.md`.
+with a fluctuating fluid, regularized walls and `DensityVelocity` faces exactly at equilibrium for
+$`0.586 \le \tau \le 3.41`$, while `Density` faces are refused; see the [CHANGELOG](CHANGELOG.md), the [user
+guide](docs/user_guide/README.md#what-works-in-this-version) and `docs/validation.md`.
 
 ## Requirements
 
-- OpenMM 8.3 to 8.6 (the plugin is built against, and tested with, each minor version in this range).
+- OpenMM 8.3 to 8.6 (the plugin is built against, and tested with, each minor version in this range: the
+  continuous integration runs the tests on the CPU, with the Reference and OpenCL platforms; CUDA and OpenCL on GPUs
+  are tested by hand on the lowest and highest version, and HIP is compiled but not tested).
 - CMake, SWIG and Python to build the plugin and its Python wrapper.
 
 ## Building

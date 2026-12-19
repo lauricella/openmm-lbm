@@ -103,7 +103,9 @@ smaller ([`setFluidFluctuations()`](api_reference.md#setfluidfluctuationsfluctua
 The warning `with fluid fluctuations, regularized walls and DensityVelocity faces keep the fluid next to them exactly
 at equilibrium only for 0.586 <= tau <= 3.41` is printed when fluid fluctuations are switched on with regularized
 walls or `DensityVelocity` faces and $`\tau`$ is outside that range: the random part of the populations they rebuild
-cannot then be the exact one, and the fluid next to them is slightly away from equilibrium
+cannot then be the exact one, and the fluid next to them is too hot. The warning says "slightly away from
+equilibrium", which holds only near the ends of the range: on the first fluid plane the variance of the tangential
+momentum is 14% above equilibrium at $`\tau = 0.55`$ and 70% above at $`\tau = 0.52`$
 ([theory](../theory.md#7-fluctuating-fluid-implemented-on-all-platforms), section 7). Bounce-back walls keep it at
 equilibrium for any $`\tau`$.
 

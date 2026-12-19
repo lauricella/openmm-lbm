@@ -20,7 +20,7 @@ force.setInterpolationStencil(LBMForce.ThreePoint)   # or NearestNode (the defau
 |---|---|---|
 | `NearestNode` | 1 | the particle talks to the closest node only; the force jumps when it changes cell |
 | `Trilinear` | $`2\times2\times2 = 8`$ | straight lines between neighbouring nodes; cheap; the particle feels where it is in the cell |
-| `ThreePoint` | $`3\times3\times3 = 27`$ | smooth, and a lone particle moves the same wherever it is in the cell |
+| `ThreePoint` | $`3\times3\times3 = 27`$ | smooth, and a lone particle moves nearly the same (within 7%) wherever it is in the cell |
 | `Keys` | $`4\times4\times4 = 64`$ | cubic, the most accurate for smooth flows, some weights negative, the most expensive |
 
 ## 1. The problem: the fluid lives on the nodes, the particle does not
@@ -339,8 +339,8 @@ For each coupled particle, at every step:
 **Why the same weights for both directions.** With $`\sum_j W_j = 1`$ the reactions add up to $`-\mathbf F`$: the
 momentum that the particle gains is exactly the momentum the fluid loses. And because "interpolate" and "spread" use
 the same numbers, one is the transpose of the other; this is what keeps the balance between the friction and the
-random force, so that with a fluctuating fluid and the centred drag the particles have exactly the temperature of the
-fluid ([theory.md](../theory.md), section 9).
+random force, so that with a fluctuating fluid and the centred drag the particles have the temperature of the fluid,
+exactly in the linearized model and within 0.2% in the measurements ([theory.md](../theory.md), section 9).
 
 **Walls.** A solid node of the stencil is a wall at rest: it contributes zero velocity, and its share of the reaction
 goes to the wall (`getWallForce()`).
@@ -349,7 +349,9 @@ goes to the wall (`getWallForce()`).
 side. Along an axis with open faces a node of the stencil beyond the face is replaced by the last node before it (the
 node index is clamped to $`0 \ldots n-1`$), which takes its weight. The weights still sum to one and interpolation and
 spreading still use the same numbers, so momentum and the balance of the previous paragraph are kept. What is lost is
-the exact linear field in the last cell: a particle at a fraction $`f`$ of the cell between the last node and the face
+the exact linear field wherever the stencil reaches beyond a face: in the last cell with the trilinear stencil, over
+up to two cells next to the faces with the three-point and Keys stencils. A particle at a fraction $`f`$ of the cell
+between the last node and the face
 sees, with the trilinear stencil, the velocity of the last node instead of the value at its position, an error of
 $`f\,\Delta u`$, where $`\Delta u`$ is the change of the velocity over one cell (with $`n = 16`$ nodes between a
 plate at rest and one at velocity $`U`$, up to 5.9% of $`U`$). Keep coupled particles a few nodes away from open faces;
@@ -368,7 +370,7 @@ system), the same node appears more than once in the stencil; its weights are ad
 | linear flow seen exactly | no | yes | yes | yes |
 | parabolic flow seen exactly | no | no | no | yes |
 | weights never negative | yes | yes | yes | no |
-| force when the particle moves | jumps at the middle of a cell | continuous, kinks at the nodes | smooth | smooth |
+| force when the particle moves | jumps at the middle of a cell | continuous, kinks at the nodes | continuous, with a continuous derivative | continuous, with a continuous derivative |
 | self weight $`\sum W^2`$ | 1 | $`\tfrac18`$ to 1, mean $`\tfrac{8}{27}`$ | $`\tfrac18`$ everywhere | 0.26 to 1, mean $`(57/70)^3 = 0.54`$ |
 
 The **self weight** $`\sum_j W_j^2`$ measures how much of its own reaction a particle feels back through the fluid.

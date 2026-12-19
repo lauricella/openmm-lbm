@@ -100,8 +100,11 @@ coupling of the particles sit between the two kernels (section 2, Order in the l
 and HIP platforms the sums of the removal are reduced in two stages
 (by work group, then over the work groups in a fixed order), without atomic operations, so that runs are
 reproducible. The kernels of these platforms (`platforms/common/src/kernels/lbmFluid.cc`) repeat the
-arithmetic of the Reference platform; they differ from it only by rounding, since the GPU compilers
-contract multiplications and additions into fused multiply-adds.
+arithmetic of the Reference platform, and without random numbers they differ from it only by rounding: in double and
+mixed precision because the GPU compilers contract multiplications and additions into fused multiply-adds, in single
+precision because the fluid is also stored in float. With a fluctuating fluid the random numbers come from different
+generators (OpenMM's on these platforms, the generator of the force on the Reference platform, section 2), and the
+platforms agree statistically.
 
 ### Solid nodes and walls
 
@@ -128,7 +131,7 @@ halfway bounce-back (`BounceBack`, the default, described first) or the regulari
 - Only the links from fluid nodes to solid nodes that do not cross an open face are used (an open face is not a
   wall: section 1, Open faces). Nothing streams between two solid nodes, and the momentum exchange is summed over
   the solid nodes in the order of the list, so that the GPU platforms, which process the nodes in parallel, give
-  the same populations and wall force as the Reference platform.
+  the same wall force as the Reference platform (the populations do not depend on this order).
 - Up to version 0.2.1 the copy was done by the solid nodes, one thread per solid node writing into its fluid
   neighbours. The two forms move the same values, and they give the same results bit for bit on all platforms
   and precisions (`docs/validation.md`, Walls).
@@ -145,10 +148,12 @@ u(y) = \frac{g}{2\nu}\left(y - \tfrac12\right)\left(n_y - \tfrac12 - y\right) + 
 ```
 
 The curvature is the exact one for every $`\tau`$; the second term is a uniform velocity offset that shifts the
-effective wall by $`(7 - 8\tau)/(12H)`$, with $`H = n_y - 1`$, and vanishes at $`\tau = 7/8`$, as found by Ladd and
-Verberg for the same operator with the velocity taken in the middle of the forcing step ([32], eqs. 64 and 65: slip
-coefficient $`(8\tau - 7)/3`$; with the velocity taken before or after the force it vanishes at $`\tau = 5/4`$ or
-$`3/4`$). The validation tests check this profile to 1e-9 (`docs/validation.md`).
+effective wall by $`(7 - 8\tau)/(12H)`$ to first order in $`1/H`$, with $`H = n_y - 1`$, and vanishes at
+$`\tau = 7/8`$, as found by Ladd and Verberg for the same operator with the velocity taken in the middle of the forcing
+step ([32], eqs. 64 and 65: slip coefficient $`(8\tau - 7)/3`$, and displacement of the boundary $`-b\,\Delta x^2/(4L)`$
+for small displacements; with the velocity taken before the force it vanishes at $`\tau = 5/4`$, eq. 61, and after it
+at $`\tau = 3/4`$, which follows from eq. 62). The validation tests check this profile to 1e-9 in double and mixed
+precision, 5e-5 in single precision (`docs/validation.md`).
 
 **Force on the walls: momentum exchange.** The momentum that the fluid gives to the solid nodes is
 measured with the momentum exchange method of Ladd [9, 10] ([11], section 5.4.3.1, eqs. 5.79 and
@@ -170,8 +175,10 @@ measured with the momentum exchange method of Ladd [9, 10] ([11], section 5.4.3.
   them in particle order.
 
 `getWallForce()` returns the sum of these contributions over the last lattice step, divided by $`\Delta t`$. With
-it the total momentum of particles, fluid and walls is conserved, and in a steady channel flow the force
-on the walls equals the body force on the fluid (`docs/validation.md`).
+it the total momentum of particles, fluid and walls changes only by the body force, $`M\mathbf g\,\Delta t`$ per step
+with $`M`$ the mass of the fluid, when the removal of the fluid momentum is off (section 2) and there are no open
+faces, and in a steady channel flow the force on the walls equals the body force on the fluid
+(`docs/validation.md`).
 
 **Regularized walls** (`setWallScheme(Regularized)`). The fluid nodes next to the solid nodes, the
 boundary nodes, rebuild the populations that would come from the solid nodes as those of a node of fluid at
@@ -194,9 +201,10 @@ rest placed on the solid node.
   with the equilibrium at the imposed values on the node beyond the boundary and $`(1 - \omega)`$ times the
   non-equilibrium part of the neighbouring fluid node, rebuilt from its stress by Hermite projection. Here it also
   carries the Guo term of the body force and, with a fluctuating fluid, a random part, and only the unknown
-  populations are rebuilt, with $`\rho_b`$ from the mass balance below. Like every scheme of this family (wet-node
-  schemes, section 5.3.4 of [11]) it puts the boundary on the node where the imposed values are taken: it solves a
-  Couette flow exactly for every $`\tau`$, and a Poiseuille flow exactly only at $`\tau = 1`$ (below).
+  populations are rebuilt, with $`\rho_b`$ from the mass balance below. Like the other schemes of this family
+  (wet-node schemes, section 5.3.4 of [11]) it puts the boundary on the node where the imposed values are taken.
+  Since it copies the non-equilibrium stress of $`\mathbf x`$ to that node, it solves a Couette flow, whose stress is
+  uniform, exactly for every $`\tau`$, and a Poiseuille flow exactly only at $`\tau = 1`$ (below).
 - The density $`\rho_b`$ follows from the mass balance of the rebuilt links: their populations carry, in total, the
   mass that $`\mathbf x`$ sent into the solid nodes in this streaming (stored in the solid node
   $`\mathbf x - \mathbf c_q`$, direction opposite to $`q`$). The mass of the fluid is therefore conserved exactly,
@@ -205,8 +213,9 @@ rest placed on the solid node.
 - With the density of $`\mathbf x`$ in place of $`\rho_b`$ (the reconstruction alone) the mass changes in unsteady
   flows, by 2e-5 in a decaying flow around a block, and with fluid fluctuations it falls steadily: the populations
   that leave towards the wall carry the mean of the quadratic term
-  $`\rho\,\bigl(4.5\,(\mathbf c\cdot\mathbf u)^2 - 1.5\,u^2\bigr)`$ of the velocity fluctuations, about $`k_BT/2`$
-  per node and step, which the rebuilt populations, at zero velocity, do not return. In a test at $`k_BT = 1/3000`$
+  $`w_q\,\rho\,\bigl(4.5\,(\mathbf c_q\cdot\mathbf u)^2 - 1.5\,u^2\bigr)`$ of the velocity fluctuations, about
+  $`k_BT/2`$ per node and step next to a plane wall (more at edges and corners), which the rebuilt populations, at zero
+  velocity, do not return. In a test at $`k_BT = 1/3000`$
   the fluid lost 5% of its mass in 1000 steps and 49% in 10000 (`docs/validation.md`). The mass balance removes
   this.
 - The wall lies on the solid nodes: the populations that arrive at $`\mathbf x`$ are those of a node at rest on the
@@ -239,8 +248,9 @@ u(y) = \frac{g}{2\nu}\, y\,(n_y - y) + \frac{3g\,(\tau - 1)}{\tau - 1/2}
 at every fluid node, with the walls on the solid nodes $`y = 0`$ and $`y = n_y`$, and the density uniform. The
 second term is a slip that vanishes at $`\tau = 1`$: there the populations rebuilt from the moments of $`\mathbf x`$
 are exactly those of the node on the wall. Otherwise it comes from the stress of $`\mathbf x`$ copied to the node on
-the wall, and shifts the wall by 0.06 nodes at $`\tau = 0.6`$ and by -0.08 at $`\tau = 1.5`$ in a channel of 13
-nodes. The validation tests check the profile to 1e-9.
+the wall, and shifts the wall towards the fluid by $`2(1 - \tau)/n_y`$ nodes to first order, 0.06 nodes at
+$`\tau = 0.6`$ and -0.08 at $`\tau = 1.5`$ with $`n_y = 13`$. The validation tests check the profile to 1e-9 in double
+and mixed precision, 5e-5 in single precision.
 
 **Which wall to choose.** Both are second order and conserve mass exactly. Differences:
 - Where the wall is: halfway between the fluid and the solid nodes with bounce-back (exact Poiseuille flow at
@@ -260,7 +270,9 @@ rebuilt in its place: $`-\mathbf c_q\,(f_{\mathrm{sent}} + f_q)`$ for the direct
 $`\mathbf x - \mathbf c_q`$ solid, with the full populations $`f = (f - w) + w`$. The reactions of particles whose
 nearest node is solid are added as with bounce-back. With it the momentum balance of the fluid,
 $`\mathbf P(t + \Delta t) - \mathbf P(t) = (M\mathbf g - \mathbf F_{\mathrm{wall}})\,\Delta t`$, holds at every
-step, as with bounce-back. On the CUDA, OpenCL and HIP platforms each boundary node stores the part of the
+step, as with bounce-back, when no coupled particle acts on the fluid nodes and there are no open faces (the reactions
+of the particles and the flows through the faces add their own terms). On the CUDA, OpenCL and HIP platforms each
+boundary node stores the part of the
 deviations $`f - w`$, the host sums it in the order of the boundary nodes, and the part of the weights $`w`$,
 $`-2\,\mathbf c_q w_q`$ per link, which depends only on the geometry, is computed once in double precision.
 
@@ -286,10 +298,14 @@ densities.
   with, for a fluctuating fluid, a random part drawn for the node (on `DensityVelocity` faces correlated with the
   random part of the collision of the node, section 7). The known populations, and the
   collision of the face node, are those of any fluid node.
-- The imposed velocity or density holds on the nodes beyond the face, one node outside the box (as the wall of the
-  regularized walls lies on the solid nodes): a Couette flow between a face at rest and a face moving with $`U`$ is
-  $`u(z) = U\,(z + 1)/(n_z + 1)`$, exactly, and a Poiseuille flow between two `Velocity` faces at rest vanishes at
-  $`z = -1`$ and $`z = n_z`$ at $`\tau = 1`$, with the slip of the regularized walls otherwise.
+- The imposed velocity holds on the nodes beyond the face, one node outside the box (as the wall of the
+  regularized walls lies on the solid nodes), and so does the density of a `DensityVelocity` face: a Couette flow
+  between a face at rest and a face moving with $`U`$ is $`u(z) = U\,(z + 1)/(n_z + 1)`$, exactly, and a Poiseuille
+  flow between two `Velocity` faces at rest vanishes at $`z = -1`$ and $`z = n_z`$ at $`\tau = 1`$, with the slip of
+  the regularized walls otherwise. The density of a `Density` face holds closer to the face node, because of the time
+  filter of its velocity across the face (below): in a fluid at rest between bounce-back walls whose body force is
+  balanced by the densities of two open faces along a box of 16 nodes, the hydrostatic balance is over 17 nodes with
+  `DensityVelocity` faces and over 15.6 nodes with `Density` faces, at $`\tau = 0.6`$, 1 and 1.5.
 - On a `Velocity` face $`\mathbf u_b`$ is the velocity of the face, and $`\rho_b`$ follows from the mass balance of
   the rebuilt links: their populations carry the populations that arrived at $`\mathbf x`$ moving out of the face,
   plus the inflow $`6\,w_q\,\rho_b\,\mathbf c_q\cdot\mathbf u_b`$ (Zou and He [23]; eq. 5.3 of Latt [20]); links
@@ -319,10 +335,13 @@ densities.
   No balance ties what enters to what arrives, as the mass balance does on a `Velocity` face: the face is a
   reservoir.
 - **Staggered mode.** For any lattice whose velocities have components -1, 0 and 1, the staggered momentum
-  $`\sum_y (-1)^{y+t} j_y`$ is conserved exactly by the bulk (the collision keeps the momentum of each node, the
-  streaming moves a population by one node in one step). In a periodic box it stays zero; open faces can excite it,
-  and bounce-back walls keep it. It is the lattice Boltzmann form of the pressure oscillations of collocated grids
-  that staggered finite-difference grids avoid ([20], chapter 7). The `Density` faces damp it (below).
+  $`\sum_y (-1)^{y+t} j_y`$ is conserved exactly by the bulk when no force acts (the collision keeps the momentum of
+  each node, the streaming moves a population by one node in one step), while a force density $`F_y`$ changes it by
+  $`\sum_y (-1)^{y+t} F_y`$ per step, zero for a uniform body force with an even number of nodes along $`y`$. In a
+  periodic box with an even number of nodes it therefore stays zero without coupled particles, whose reactions
+  excite it, as open faces can, and bounce-back walls keep it; with an odd number of nodes the alternating sign does
+  not fit the period, and it is not conserved. It is the lattice Boltzmann form of the pressure oscillations of
+  collocated grids that staggered finite-difference grids avoid ([20], chapter 7). The `Density` faces damp it (below).
 - **Density faces as inlets.** A `Density` face through which the fluid enters is less robust than a `Velocity`
   inlet: in a channel between bounce-back walls driven by two `Density` faces (a difference of density of 1%,
   inflow velocity about 0.03 in lattice units) the flow is steady for $`\tau \ge 0.6`$ and unstable for
@@ -332,7 +351,8 @@ densities.
 - **Entrance and exit regions.** Next to the faces the flow enters and leaves: in a duct driven by two
   `Density` faces the density on the face nodes overshoots the densities of the faces (1.0104 for 1.01 and
   0.9996 for 1.0 in a duct of 16 nodes), and the gradient in the middle is that of a length of 14.6 nodes
-  rather than of the 17 between the nodes beyond the faces. In the middle the flow is that of the
+  rather than of the 17 between the nodes beyond the faces: 15.6 because of where `Density` faces impose their
+  density (above), the rest because of the entrance and exit regions. In the middle the flow is that of the
   incompressible duct for that gradient (within 0.9%).
 - Nodes on several open faces (edges and corners): the first face that sets the velocity (`Velocity` or
   `DensityVelocity`) in the order XMin, XMax, YMin, YMax, ZMin, ZMax gives the velocity, and the density too if it
@@ -376,9 +396,16 @@ $`\rho_{\mathrm{face}} = \rho_0 + 2\rho_{\mathrm{out}} + \rho_{\mathrm{face}}\, 
 the velocity that points into the box, $`\rho_0`$ the sum of the populations along the face and
 $`\rho_{\mathrm{out}}`$ that of those that leave through it; Zou and He [23], note 5.1 of Latt [20]), and of
 $`v_x`$, the velocity of the node at the start of the step, from its moments and the body force (above). $`v_x`$ is
-the outcome of the previous step, so the filter acts as a first-order recursive low-pass filter (an exponential
-moving average with weight 1/2) on the velocity of the face:
-- in a steady state $`v_{\mathrm{ZH}} = v_x`$, so steady flows are those without the filter;
+the outcome of the previous step, in part through the populations rebuilt with $`v_n`$, so the filter acts like a
+first-order recursive low-pass filter, roughly an exponential moving average with weight 1/2, on the velocity of the
+face:
+- in a steady state without body force $`\rho_{\mathrm{face}}\,\rho\,(v_{\mathrm{ZH}} - v_x) =
+  (\rho_{\mathrm{face}} - \rho)(\rho - j_n)`$, with $`\rho`$ and $`j_n`$ the density of the face node and its
+  momentum into the box, so $`v_{\mathrm{ZH}} = v_x`$ only where the face node has the density of the face, as in a
+  uniform flow. Elsewhere the filter changes the steady flow too: in a duct of $`16 \times 4`$ fluid nodes between
+  bounce-back walls, driven by two `Density` faces at 1.01 and 1 ($`\tau = 0.8`$), $`v_{\mathrm{ZH}}`$ and $`v_x`$
+  differ by 7% on the inlet nodes, and the steady flow differs from the one with $`v_n = v_x`$ by 5% of the largest
+  velocity;
 - at the frequency of the staggered mode, a period of two steps, the mode is reduced at every return to the
   face instead of being sent back unchanged, so it decays (to 1e-16 in the tests);
 - it is local, needs no extra memory, and a restart from `setFluidState()` or a checkpoint is exact, since $`v_x`$
@@ -388,8 +415,9 @@ moving average with weight 1/2) on the velocity of the face:
 
 ## 2. Particle-fluid coupling (implemented on all platforms)
 
-**Euler-Maruyama scheme with the explicit drag** (the default; a frictional coupling at the nearest node,
-as in Ahlrichs and Dünweg [5], reviewed in [6]). Each coupled particle $`k`$ of mass $`m_k`$ feels
+**Euler-Maruyama scheme with the explicit drag** (the default; the frictional coupling of Ahlrichs and Dünweg [5],
+reviewed in [6], here at the nearest node, while they interpolate over the eight nodes of the cell, section 9, and by
+default without fluctuations of the fluid, section 7). Each coupled particle $`k`$ of mass $`m_k`$ feels
 
 ```math
 \mathbf F_k = -\gamma m_k\,\bigl(\mathbf v_k - \mathbf u(\mathbf x_k)\bigr) + \mathbf R_k,\qquad
@@ -407,16 +435,18 @@ as in Ahlrichs and Dünweg [5], reviewed in [6]). Each coupled particle $`k`$ of
 
 **Coupling schemes** (`setCouplingScheme()`).
 - `EulerMaruyama`, the default: friction and random force as above.
-- `NVE`: friction only, with no random force whatever the temperature, that is the same scheme at zero
-  temperature.
+- `NVE`: friction only, with no random force whatever the temperature. Without fluid fluctuations it is the same
+  scheme at zero temperature; with them the fluid still fluctuates at the temperature of the force, and the particles
+  are thermalized only through the fluid (`setFluidFluctuations()`, section 7).
 - With either scheme the total momentum of particles, fluid and walls is conserved when the removal of the fluid
   momentum is switched off (`setFluidMomentumRemovalFrequency(0)`; by default it is removed at every step, Momentum
-  removal below). The total kinetic energy, sum of
+  removal below), without body force and open faces. The total kinetic energy, sum of
   $`\rho u^2\Delta x^3/2`$ over the fluid nodes and $`m v^2/2`$ over the particles, is not conserved. The drag
   dissipates about $`\gamma m\,\lvert\mathbf v - \mathbf u\rvert^2\,\Delta t`$ per step. The viscosity damps the
   motion of the fluid, and in an isothermal lattice Boltzmann model the energy damped by viscosity leaves the model
   instead of heating the fluid.
-- Example: a particle kicked in a fluid at rest ends up moving with the fluid at $`m v_0/(m + M)`$, as in a
+- Example: with the removal off, without walls and at zero temperature, a particle of mass $`m`$ kicked with
+  velocity $`v_0`$ in a fluid at rest of mass $`M`$ ends up moving with the fluid at $`m v_0/(m + M)`$, as in a
   perfectly inelastic collision. The momentum is conserved, and the kinetic energy falls by the factor
   $`m/(m + M)`$.
 
@@ -435,19 +465,21 @@ a check of the model, not an exact conservation law like that of the momentum. I
   $`-\mathbf F\cdot(\mathbf v_n + \mathbf v_{n+1})/2`$ and the fluid, with Guo's forcing, receives $`-\mathbf F`$ at
   the velocity $`\mathbf u - \mathbf F/(2\rho)`$ of the node, so the energy dissipated is
   $`-\mathbf F\cdot\left[(\mathbf v_n + \mathbf v_{n+1})/2 - \mathbf u + \mathbf F/(2\rho)\right]`$, with
-  $`\mathbf F = m\,(\mathbf v_{n+1} - \mathbf v_n)/\Delta t`$ the coupling force on the particle, which holds for
-  both drags.
+  $`\mathbf F = m\,(\mathbf v_{n+1} - \mathbf v_n)/\Delta t`$ the coupling force on a particle without other forces,
+  as in the test, which holds for both drags.
 
 Measured on the Reference platform (`python/tests/TestEnergyBudget.py`, $`\tau = 1.1`$):
 - a shear wave without particles closes to -3.1% of the initial energy with 16 nodes per wavelength and to -0.77%
   with 32: the residual falls as $`k^2`$, as an $`O(\mathrm{Kn}^2)`$ error should;
-- a particle kicked in the fluid closes to -4.4%, the same at Mach numbers 0.035 and 0.10 and with $`12^3`$ to
-  $`24^3`$ nodes (-5.5% at $`\tau = 0.62`$). The reaction of the drag acts on a single node, far from the
+- a particle kicked in the fluid closes to -4.4% with the explicit drag, the same at Mach numbers 0.035 and 0.10 and
+  with $`12^3`$ to $`24^3`$ nodes (-5.5% at $`\tau = 0.62`$). The reaction of the drag acts on a single node, far
+  from the
   hydrodynamic limit ($`\mathrm{Kn}`$ of order 1): part of the energy goes into non-hydrodynamic moments, which the
   regularized collision removes and the hydrodynamic formula does not count.
 
 With the Euler-Maruyama scheme the budget gains the work of the random force; in a steady state its mean
-power balances the dissipation of the drag.
+power balances the dissipation of the drag and of the viscosity: the fluid, driven by the reactions of the particles,
+dissipates by viscosity the energy it receives.
 
 **Order in the lattice step.** Moments, removal of the fluid momentum, coupling, collision and
 streaming, the bounce-back at the fluid nodes next to the solid nodes (with the `BounceBack` wall scheme), then
@@ -455,9 +487,15 @@ the rebuild of the boundary nodes of regularized walls and open faces (section 1
 momentum after the removal.
 
 **Time levels.** OpenMM's Verlet integrator is a leapfrog: during the force evaluation of step $`t`$ the velocities
-are $`\mathbf v(t - \Delta t/2)`$. The fluid momentum before the step is $`\mathbf j(t - \Delta t/2)`$, because
-$`\mathbf j(t + \Delta t/2) = \mathbf j(t - \Delta t/2) + \mathbf F(t)`$. The drag therefore compares particle and
-fluid velocities at the same half step, explicitly.
+are $`\mathbf v(t - \Delta t/2)`$, half a step behind with respect to all the forces on the particle. The fluid
+momentum before the step is, with Guo's forcing, $`\mathbf j = \rho\mathbf u(t) - \mathbf G(t)/2`$, with
+$`\mathbf G`$ the total force on the node (the body force minus the coupling forces of its particles), and the
+collision gives $`\mathbf j + \mathbf G`$. The explicit drag therefore takes the particle half a step back with
+respect to all its forces, and the fluid half a step back with respect to the force on its node only: the viscous
+and pressure forces, which act through the streaming, are not split. In a steady state
+$`\mathbf v(t - \Delta t/2) = \mathbf v(t)`$, while $`\mathbf j/\rho`$ differs from the velocity of the node by
+$`-\mathbf G/(2\rho)`$: this is the term $`\Delta t/(2m_c)`$ by which the self-mobility of the explicit drag is lower
+than that of the centred drag (Self-mobility and relaxation time, below).
 
 **When the coupling forces are computed.** The fluid advances once per integration step, in the force
 evaluation of the step, which also computes the coupling forces of that step and their reaction on the
@@ -476,7 +514,9 @@ without changing the fluid.
   uses the same ones. The step recomputes the drag with the velocities it finds, so a change of the
   velocities between the evaluations and the step (the reflection at the walls, `setVelocities()`) is
   taken into account. Extra evaluations therefore do not change the trajectory, which is identical with
-  and without them.
+  and without them, on the GPU platforms as long as no other component of the System draws from OpenMM's generator
+  (an `AndersenThermostat`, for example, which draws at the start of the step: an extra evaluation between two steps
+  would then take the numbers before it, and the trajectory changes, with the same statistics).
 - The CUDA, OpenCL and HIP platforms repeat all the force evaluations of a step when the neighbour list of
   a nonbonded force with a cutoff has to grow (`ContextImpl::calcForcesAndEnergy()`, `finishComputation()`
   returns valid = false). This needs more than about 1250 atoms: OpenMM first allocates 20 tiles of 32 × 32
@@ -503,7 +543,8 @@ one generator per Context: another component that uses it with a different seed 
 example) makes OpenMM stop with an error, and the two seeds must then be set equal. At every step the plugin
 reserves one Gaussian float4 per (padded) atom of the System and uses element $`i`$, components $`x`$, $`y`$, $`z`$,
 for coupled particle $`i`$. OpenCL generates the same sequence as CUDA with slightly different rounding. The random forces of the GPU platforms and of the Reference platform are
-different sequences with the same statistics; at $`T = 0`$ (or with the NVE scheme) the platforms agree to rounding.
+different sequences with the same statistics; at $`T = 0`$ (or with the NVE scheme without fluid fluctuations) the
+platforms agree to rounding.
 
 **Walls.** A coupled particle whose nearest node is solid has entered a wall.
 - At the start of the step (`updateContextState()`, where OpenMM's `AndersenThermostat` also changes velocities)
@@ -520,15 +561,21 @@ different sequences with the same statistics; at $`T = 0`$ (or with the NVE sche
 
 **Stability of the explicit drag.** In one step the drag multiplies the velocity of a particle relative to the fluid
 by $`1 - \gamma\Delta t`$. It changes sign at every step for $`\gamma\Delta t > 1`$, and it grows without bound for
-$`\gamma\Delta t \ge 2`$. A warning is printed when a Context with coupled particles and the explicit drag is
-created with $`\gamma\Delta t > 1`$. The centred drag is stable for any friction (Which velocity has the right
-temperature, below).
+$`\gamma\Delta t \ge 2`$. The fluid of the node responds within the step too, so heavy particles, or several
+particles at a node, become unstable at a smaller $`\gamma\Delta t`$, between the bound $`2/(1 + M/m_c)`$ of a closed
+cell with particles of total mass $`M`$ (Which velocity has the right temperature, below) and 2. Measured on the
+Reference platform ($`\tau = 0.62`$, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ = 0.01 ps, $`T = 0`$, particles at one node,
+$`8^3`$ and $`16^3`$ nodes): about 1.4 for one particle of 100 Da (closed cell 0.86), 0.3 for one of 1000 Da (0.14),
+0.6 for three particles of 130 Da (0.32) and 0.5 for four (0.25). A warning is printed when a Context with coupled
+particles and the explicit drag is created with $`\gamma\Delta t > 1`$; below it no warning is printed. The centred
+drag is stable for any friction (Which velocity has the right temperature, below).
 
 **Self-mobility and relaxation time.** The mobility of a dragged particle is $`1/(m\gamma) + y`$, where $`y`$ is the
 hydrodynamic self-mobility from the fluid around its node. $`y`$ should depend only on the viscosity
-($`y \sim 1/\eta`$), but with the explicit drag at the nearest node it contains a lattice term that does not
-decrease with the viscosity. As a result $`y\,\eta\,\Delta x`$, which should not depend on $`\tau`$, falls with
-$`\tau`$ and changes sign. Measured on the Reference platform ($`L`$ = 8 nm, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ =
+($`y \sim 1/\eta`$), but at the nearest node it contains lattice terms that do not, and the explicit drag lowers it
+further by $`\Delta t/(2m_c)`$ (Time levels, above), a term that does not decrease with the viscosity. As a result
+$`y\,\eta\,\Delta x`$ of the explicit drag, which should not depend on $`\tau`$, falls with $`\tau`$ and changes sign.
+Measured on the Reference platform ($`L`$ = 8 nm, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ =
 0.01 ps, $`m`$ = 1000 Da, $`\gamma`$ = 5/ps, protocol of `docs/validation.md`):
 
 | $`\tau`$ | 0.62 | 0.8 | 1.1 | 1.5 | 1.6 | 1.7 | 1.8 | 1.9 | 2.0 | 3.51 |
@@ -536,7 +583,8 @@ $`\tau`$ and changes sign. Measured on the Reference platform ($`L`$ = 8 nm, $`\
 | $`y\,\eta\,\Delta x`$ | 0.0609 | 0.0577 | 0.0442 | 0.0202 | 0.0134 | 0.0065 | -0.0007 | -0.0080 | -0.0154 | -0.1406 |
 
 (The scan with both drags below gives 0.0443 at $`\tau = 1.1`$, a separate run with the same analysis.) $`y`$
-vanishes at $`\tau = 1.79`$ (1.79 also for $`m`$ = 100 Da, $`\gamma`$ = 10/ps). Above it, particles move less than Langevin particles with the same friction. A warning is printed when a
+vanishes at $`\tau = 1.79`$ (1.79 also for $`m`$ = 100 Da, $`\gamma`$ = 10/ps). Above it, particles respond less to a
+force than Langevin particles with the same friction. A warning is printed when a
 Context with coupled particles and the explicit drag has $`\tau > 1.7`$, except with the three-point stencil
 (section 9), whose self-mobility stays positive.
 
@@ -565,10 +613,11 @@ $`\Lambda = (\tau^+ - 1/2)(\tau^- - 1/2)`$ [8]: in the same calculation, with $`
 fixed, $`y\,\eta\,\Delta x`$ is the same at every $`\tau`$ (0.1215 for $`\Lambda = 3/16`$, 0.1328 for
 $`\Lambda = 1/4`$). The regularized collision is not of that kind: it removes the even and the odd non-hydrodynamic
 moments at every step, and relaxing only the odd ones with a rate that keeps $`\Lambda`$ fixed still leaves
-$`y\,\eta\,\Delta x`$ dependent on $`\tau`$ (0.106 to 0.152 between $`\tau`$ = 0.62 and 3.51). A self-mobility
-independent of $`\tau`$ would therefore need a two-relaxation-time collision in place of the regularized one, and
-with it a fluctuating model other than the one of section 7, which filters those moments. It is not implemented, and
-the measurement with the plugin itself (a constant force on a node, without a particle) is still to be done. Without
+$`y\,\eta\,\Delta x`$ dependent on $`\tau`$ (0.106 to 0.152 between $`\tau`$ = 0.62 and 3.51, for
+$`\Lambda = 3/16`$). A self-mobility independent of $`\tau`$ is therefore obtained with a two-relaxation-time collision
+in place of the regularized one, which would also need a fluctuating model other than the one of section 7, since
+that one filters those moments. It is not implemented, and the measurement with the plugin itself (a constant force
+on a node, without a particle) is still to be done. Without
 fluid fluctuations $`y`$ does not enter the diffusion coefficient, which is $`k_BT/(m\gamma)`$, but only the response
 to forces and the temperature of the particles; with them the Einstein relation holds with this same $`y`$
 (`docs/validation.md`), and the diffusion coefficient keeps its dependence on $`\tau`$.
@@ -595,7 +644,8 @@ the explicit drag; for the centred drag see Which velocity has the right tempera
 **Drag schemes** (`setDragScheme()`, fixed when the Context is created). Two time discretizations of the
 drag, with the same random force (same variance, numbers drawn in the same order).
 - `Explicit`, the default: the scheme above,
-  $`\mathbf F_k = -\gamma m_k\,\bigl(\mathbf v_k(t - \Delta t/2) - \mathbf u(t - \Delta t/2)\bigr) + \mathbf R_k`$.
+  $`\mathbf F_k = -\gamma m_k\,\bigl(\mathbf v_k(t - \Delta t/2) - \mathbf j_c/\rho_c\bigr) + \mathbf R_k`$, with
+  $`\mathbf j_c`$ the momentum of the node before the step (Time levels, above).
   Among the discrete Langevin integrators it is the scheme of Groot and Warren [12] with $`\lambda = 1/2`$: velocity
   of the particle half a step before the force, new random numbers at every step.
 - `Centered`: the velocities of particle and fluid at the time $`t`$ of the force,
@@ -668,18 +718,24 @@ cell); let $`z = \lambda\Delta t/2`$.
   the cell keeps the momentum.
 - With the explicit drag the full-step velocities are canonical and the half-step ones have $`T/(1 - z)`$; the
   closed system is stable only for $`\gamma\Delta t\,(1 + M/m_c)/2 < 1`$. In the lattice the streaming carries the
-  momentum of the node away, and the bound of a single particle, $`\gamma\Delta t < 2`$, is the one always required.
+  momentum of the node away, and the bound lies between this one, conservative in the cases measured, and that of a
+  single particle in a fluid at rest, $`\gamma\Delta t < 2`$, which is always required (Stability of the explicit
+  drag, above).
 - For a harmonic force (frequency $`w`$) both have a configurational error of order $`(w\Delta t)^2`$:
   $`\langle x^2\rangle`$ is $`1/\bigl(1 - (w\Delta t)^2/4\bigr)`$ times the exact value for the centred drag,
-  $`1/\bigl(1 - (w\Delta t)^2/(2\,(2 - \gamma\Delta t))\bigr)`$ for the explicit one. In coarse-grained models
-  $`w\Delta t \lesssim 0.1`$, so the error is below 0.3%. Schemes with exact configurations exist (the family
+  $`1/\bigl(1 - (w\Delta t)^2/(2\,(2 - \gamma\Delta t))\bigr)`$ for the explicit one with the fluid at rest (a
+  heavy cell; with a cell that moves the factor of the explicit drag changes, that of the centred drag does not). In
+  coarse-grained models $`w\Delta t \lesssim 0.1`$, so the error is below 0.3% (for the explicit drag when
+  $`\gamma\Delta t \lesssim 1/3`$). Schemes with exact configurations exist (the family
   analysed in [14, 15]), but none of them has an on-site velocity with the exact temperature [14].
 
 `StateDataReporter` reports the temperature of the full-step velocity (section 2, Kinetic temperature):
-right with the explicit drag, lower with the centred drag. The plugin gives the right temperature automatically:
+right with the explicit drag, lower with the centred drag. The plugin chooses the velocity automatically:
 `openmmlbm.LBMTemperatureReporter` reads the drag scheme of the force and reports the temperature of the coupled
 particles from the full-step velocities with the explicit drag and from the half-step velocities with the centred
-drag. The examples take the temperature from it.
+drag, the velocities that are canonical for each drag in the local model above. In the lattice the particles are
+colder than $`T`$ with both drags without fluid fluctuations (below), and with them the explicit drag makes them too
+hot (section 7). The examples take the temperature from it.
 
 **Temperature with a fluid without fluctuations.** The fluid has no thermal fluctuations of its own, so the coupled
 particles are colder than $`T`$ (Kinetic temperature, above). The centred drag couples a particle to the velocity of
@@ -693,12 +749,17 @@ $`m/m_c = 1.3`$; 2000 steps after 500, seed 1):
 | `Explicit`, full-step $`T`$ (K) | 285.8 | 293.0 | 296.8 |
 | `Centered`, half-step $`T`$ (K) | 269.6 | 275.9 | 296.7 |
 
-With a heavy fluid both schemes give $`T`$ to 1%; at the density of water the deficit of the centred drag is 8-10%
+These are single runs of 2000 steps, whose replicas with other seeds scatter by 2 to 4 K: runs of $`10^5`$ steps
+give 288 to 290 K with the explicit drag and 271 to 273 K with the centred drag, with 10 and with 100 particles alike.
+With a heavy fluid both schemes give $`T`$ to 1%; at the density of water the deficit of the centred drag is about 9%
 and does not decrease with fewer particles. It follows from linear response: with
 $`\mathbf F = -\zeta\,(\mathbf v - \mathbf u) + \mathbf R`$ and the fluid answering the reaction with
-$`\mathbf u = -y\mathbf F`$, the force is $`(-\zeta\mathbf v + \mathbf R)/(1 + \zeta y)`$, and the kinetic
-temperature is $`T/(1 + \zeta y)`$. The centred drag has $`y`$ larger by $`\Delta t/(2m_c)`$ (Self-mobility, above),
-so $`\zeta\,(y_{\mathrm{centred}} - y_{\mathrm{explicit}}) = \gamma\Delta t\, m/(2m_c)`$: measured 0.032, 0.063 and
+$`\mathbf u = -y_0\mathbf F`$, the force is $`(-\zeta\mathbf v + \mathbf R)/(1 + \zeta y_0)`$, and the kinetic
+temperature is $`T/(1 + \zeta y_0)`$. Here $`y_0`$ is the part of the response of the fluid that is instantaneous on
+the time scale $`1/\gamma`$, smaller than the steady self-mobility $`y`$ of the paragraph above: with the steady $`y`$
+the formula would give 282 K for the explicit drag in this setup, against the 288 to 290 K measured. The centred drag
+adds to $`y_0`$ the term $`\Delta t/(2m_c)`$ of the same step (Self-mobility, above), so
+$`\zeta\,(y_{0,\mathrm{centred}} - y_{0,\mathrm{explicit}}) = \gamma\Delta t\, m/(2m_c)`$: measured 0.032, 0.063 and
 0.127 at $`\gamma\Delta t`$ = 0.05, 0.1 and 0.2 with 10 particles, against 0.033, 0.066 and 0.133. With a fluid that
 does not respond ($`10^4`$ times denser) both drags give the exact values of their discretization, at
 $`\gamma\Delta t`$ = 0.1, 0.5 and 1.5, within 2e-4, the statistical error (`docs/validation.md`). With a fluid that
@@ -747,9 +808,10 @@ and, in a lattice step, the reaction $`-\mathbf S`$. The result is reproducible 
 the order of the Reference platform.
 
 The keys of a node stay contiguous and in particle order whatever the order of the nodes, so the permutation
-$`\pi(n) = a\,n \bmod N`$, with $`N`$ the number of nodes stored and $`a`$ the integer nearest to $`0.618\,N`$ that
-is coprime with $`N`$, changes neither the kernels nor the results; it is the sort key of `ComputeSort`
-(`CouplingSortTrait` in `platforms/common/src/CommonLBMKernels.cpp`). It spreads the sort keys uniformly over their
+$`\pi(n) = a\,n \bmod N`$, with $`N`$ the number of nodes stored and $`a`$ the first integer from the one nearest to
+$`0.618\,N`$ upwards that is coprime with $`N`$, changes neither the kernels nor the results; it is the sort key of
+`ComputeSort` (`CouplingSortTrait` in `platforms/common/src/CommonLBMKernels.cpp`). It spreads the sort keys
+uniformly over their
 range wherever the particles are, and the sort uses buckets of equal width between the smallest and the largest sort
 key. `ComputeSort` sorts a bucket larger than a work group with a single work group in global memory, so the largest
 bucket sets the cost of the sort. Sorted by $`\mathrm{node}\cdot N_p + i`$ the keys follow the particles, which crowd
@@ -828,7 +890,7 @@ viscosity at 20 °C):
 - this gives $`\Delta x`$ = 0.5 nm, $`m_c`$ = 75.275 Da and $`\tau = 1.1021`$;
 - the velocity unit is 50 nm/ps (lattice sound speed 28.9 nm/ps) and the force unit is 3.764e5 kJ/mol/nm;
 - at $`T`$ = 298 K, $`(k_BT)_{\mathrm{lattice}} = 1.3166\cdot 10^{-5}`$;
-- $`\gamma`$ = 5 /ps gives $`\gamma_{\mathrm{lattice}} = 0.05`$.
+- $`\gamma`$ = 10 /ps, the friction of these runs, gives $`\gamma_{\mathrm{lattice}} = 0.1`$.
 
 **The time step is set by the molecular dynamics.** In a stand-alone LB simulation $`\Delta t`$ is a numerical
 parameter, chosen to keep the Mach number small [7]. Here the fluid advances once per integrator step, so
@@ -840,8 +902,9 @@ $`\tau - 1/2 = 3\nu\,\Delta t/\Delta x^2`$. With $`\Delta t`$ = 0.01 ps:
 | 0.5 nm | $`\tau = 0.62`$ | $`\tau = 1.10`$ |
 | 0.25 nm | $`\tau = 0.98`$ | $`\tau = 2.91`$ |
 
-Typical velocities are far below the lattice sound speed. A 100 Da bead at 298 K has $`\mathrm{Ma}`$ = 5e-3, so the
-fluid is in the quasi-incompressible regime for which the model is accurate.
+Typical velocities are far below the lattice sound speed. The thermal velocity of a 100 Da bead at 298 K along one
+axis is 5e-3 times the lattice sound speed, and the fluid it drives moves slower, so the fluid is in the
+quasi-incompressible regime for which the model is accurate.
 
 **Nearest node.** Lattice node $`(i, j, k)`$ sits at $`(i\,\Delta x, j\,\Delta x, k\,\Delta x)`$. A particle at
 $`x`$ belongs to the node $`i = \mathrm{round}(x/\Delta x) \bmod n`$, after wrapping $`x`$ into the box. Node $`i`$
@@ -890,13 +953,16 @@ so it is rejected.
   to the walls in the last step and, on the Reference platform, the random number generator of the force
   (on the GPU platforms it is OpenMM's, which the OpenMM checkpoint contains). With both checkpoints a run
   continues bit for bit (`testCheckpointWithRandomForce`). `LBMForceImpl` writes a header before the data
-  of the kernel: a tag, the format version (5), the platform, the grid size, the number of coupled particles,
-  the drag scheme, whether the fluid fluctuates, the wall scheme and the boundary types of the six faces. A
-  checkpoint is refused on another platform, with another grid, number of coupled particles, drag scheme,
-  switch of the fluid fluctuations, wall scheme or types of the faces, and on the GPU platforms with another
-  precision; a checkpoint of version 1 (plugin version 0.1.0) is read as one of the explicit drag, those of
-  versions 1 and 2 (plugin versions 0.1 and 0.2) as ones without fluid fluctuations, those of versions 1 to 3
-  as ones with bounce-back walls and those of versions 1 to 4 as ones with periodic faces. The boundary nodes
+  of the kernel: a tag, the format version (6), the platform, the grid size, the number of coupled particles,
+  the drag scheme, whether the fluid fluctuates, the wall scheme, the boundary types of the six faces and the
+  interpolation stencil. A checkpoint is refused on another platform, with another grid, number of coupled particles,
+  drag scheme, switch of the fluid fluctuations, wall scheme, types of the faces or interpolation stencil, and on the
+  GPU platforms with another size of the floating point type of the fluid: single precision against mixed or double
+  precision, while mixed and double precision, which both store the fluid in double, are not told apart (load a
+  checkpoint with the precision that wrote it). A checkpoint of version 1 (plugin version 0.1.0) is read as one of
+  the explicit drag, those of versions 1 and 2 (plugin versions 0.1 and 0.2) as ones without fluid fluctuations,
+  those of versions 1 to 3 as ones with bounce-back walls, those of versions 1 to 4 as ones with periodic faces and
+  those of versions 1 to 5 as ones with the nearest node. The boundary nodes
   have no state of their own beyond the populations (the time filter of the `Density` faces reads the velocity
   of the previous step from them), so the restart is exact with walls and open faces too
   (`testFluctuationsRestart`, `testFluidStateRestartWithBoundaries`).
@@ -953,8 +1019,12 @@ range. The plugin checks both.
 $`\mathrm{Ma}^2`$, about 9% at $`\mathrm{Ma} = 0.3`$. In addition, the second-order equilibrium of D3Q19 lacks the
 $`u^3`$ terms, so the viscous stress has an error of order $`\mathrm{Ma}^3`$, and the stability margin shrinks
 quickly as $`\tau`$ approaches 1/2. Beyond 0.3 the state is no longer physical, so the simulation is stopped. In the
-target applications $`\mathrm{Ma}`$ is between 1e-3 and 1e-2: a 100 Da particle at 298 K with $`\Delta x`$ = 0.5 nm
-and $`\Delta t`$ = 0.01 ps gives $`\mathrm{Ma}`$ = 5e-3.
+target applications without fluid fluctuations the velocities are between 1e-3 and 1e-2 times the sound speed: the
+thermal velocity of a 100 Da particle at 298 K along one axis is 5e-3 times the sound speed with $`\Delta x`$ = 0.5 nm
+and $`\Delta t`$ = 0.01 ps. With fluid fluctuations the check, which takes the largest $`\lvert\mathbf j/\rho\rvert`$
+over the nodes, also sees the thermal velocities of the nodes: the largest is about 5 $`\mathrm{Ma}_{\mathrm{th}}`$
+(section 7), 0.03 for water at 300 K with $`\Delta x`$ = 0.5 nm and $`\Delta t`$ = 0.01 ps and 0.17 at
+$`k_BT = 1/3000`$, below 0.3 but above the 0.1 of the warning of debug builds (below) from $`k_BT \approx 10^{-4}`$.
 
 **Debug builds** (CMake option `-DLBM_DEBUG=ON`, which defines the macro `LBM_DEBUG`):
 - a warning is printed on stderr the first time $`\mathrm{Ma}`$ exceeds 0.1, where the accuracy starts to degrade;
@@ -973,7 +1043,8 @@ about $`k_BT/(m\gamma)`$ instead of containing the hydrodynamic contribution, an
 so with the centred drag (section 2). `setFluidFluctuations(true)` gives the fluid thermal fluctuations of its
 own, at the temperature of `setTemperature()`: particles and fluid share one heat bath. It works with both
 coupling schemes; with `NVE` the particles have no random force and are thermalized only by the fluid. The
-default is off, and then nothing changes: the run is identical, bit for bit, to that of version 0.2.
+default is off. With the fluctuations off, or on at zero temperature, the run is that of the deterministic model,
+bit for bit (`testFluctuationsAtZeroTemperature`).
 
 **Model: ghost-mode filtered fluctuating lattice Boltzmann (GMF-FLBM [17]).** The regularized
 collision of section 1 is already its deterministic part: it rebuilds the non-equilibrium populations from
@@ -1030,7 +1101,9 @@ $`H^{(3)}_{aab} = (c_a^2 - c_s^2)\,c_b`$ and $`H^{(4)}_{aabb} = (c_a^2 - c_s^2)(
 The two tables give the same values on the 19 velocities (checked in exact rational arithmetic, with the norms
 $`b_k`$ and the orthogonality). Up to $`k = 12`$ each polynomial is one component of a Hermite tensor; from
 $`k = 13`$ they are combinations orthogonalized on the lattice, because the Hermite polynomials of third and fourth
-order are not all orthogonal to each other on D3Q19, and $`H^{(3)}_{xyz} = c_x c_y c_z`$ vanishes on every D3Q19
+order are not all orthogonal to each other on D3Q19, nor those of fourth order to those of second order
+($`\langle H^{(4)}_{xxyy}, H^{(2)}_{zz}\rangle = -1/27`$, which is why $`k`$ = 16 to 18 contain second-order terms),
+and $`H^{(3)}_{xyz} = c_x c_y c_z`$ vanishes on every D3Q19
 velocity. So the norms must be computed from the discrete scalar product: $`b_k = n!\,c_s^{2n}/\kappa`$ (order
 $`n`$, multiplicity $`\kappa`$ of the component) holds up to $`k = 12`$, not for the combinations ($`b_{13} = 1/18`$,
 where one cubic component with multiplicity 3 would have $`2/27`$). All the third-order modes are ghost modes.
@@ -1048,8 +1121,9 @@ $`\phi_k^2 = \mu\rho\, b_k\,[1 - (1 - \omega)^2] = \mu\rho\, b_k\,\omega\,(2 - \
 by $`\phi_k r_k`$, so $`\phi_k^2 = \mu\rho\, b_k`$ (Dünweg, Schiller and Ladd [19]). The density and the
 momentum ($`k = 0\dots 3`$) receive nothing: by orthogonality $`\sum_q \xi_q = 0`$ and
 $`\sum_q \mathbf c_q\,\xi_q = 0`$, so the noise conserves the mass and the momentum of every node exactly, and the
-removal of the fluid momentum and the Mach number check are unchanged. They fluctuate through the stress, which
-streaming couples to them.
+removal of the fluid momentum is unchanged, while the Mach number check sees the thermal velocities of the nodes
+(section 6). They fluctuate through the stress and the ghost modes, which streaming couples to them (the stress at
+leading order in the wave vector, the ghost modes at shorter wavelengths).
 
 **Units.** $`\mu = k_BT/c_s^2 = 3k_BT`$, with $`k_BT`$ in lattice units $`k_BT\,\Delta t^2/(m_c\,\Delta x^2)`$ and
 $`m_c = \rho_0\,\Delta x^3`$ the mass of a cell (section 3). For water at 300 K, $`\Delta x`$ = 0.5 nm and
@@ -1085,7 +1159,9 @@ through the statistics of the tests below, and without fluctuations or at zero t
 
 **Stability near $`\tau = 1/2`$.** Without fluid velocity the linearized model is a contraction: collision
 multiplies every non-conserved mode by $`\lvert 1 - \omega_k\rvert \le 1`$ and streaming permutes the populations,
-so the norm $`\sum_q \delta f_q^2/w_q`$ cannot grow. The fluctuating fluid nevertheless becomes unstable close to
+so the norm $`\sum_{\mathbf x}\sum_q \delta f_q^2/w_q`$, summed over the nodes, cannot grow (with periodic faces and
+bounce-back walls, which also permute the populations; regularized walls and open faces are not covered by this
+argument). The fluctuating fluid nevertheless becomes unstable close to
 $`\tau = 1/2`$, through the nonlinear terms of the equilibrium: the thermal velocities act as local flows at a grid
 Reynolds number $`u_{\mathrm{th}}\,\Delta x/\nu`$, with $`u_{\mathrm{th}} = \sqrt{3k_BT}`$ in lattice units. On a
 $`64^3`$ lattice over $`10^5`$ steps (CUDA, mixed precision; the same in double precision and on the Reference
@@ -1093,11 +1169,14 @@ platform) the Mach number exceeds the limit within a few thousand steps for $`\t
 (the value of [17]), $`\tau \le 0.5005`$ at $`k_BT = 10^{-4}`$ and $`\tau = 0.5001`$ at
 $`k_BT = 1.3\cdot 10^{-5}`$ (water at $`\Delta x`$ = 0.5 nm and $`\Delta t`$ = 0.01 ps); above these values it is
 stable. The limit is a grid Reynolds number between about 50 and 100. The same initial thermal state without noise
-is unstable only at $`\tau`$ = 0.5001 and 0.5002 ($`k_BT = 1/3000`$), because its velocities decay. Ref. [17]
-uses the D3Q27 lattice, which stays stable down to $`\tau = 0.5001`$ at $`k_BT = 1/3000`$; on D3Q19 the regularized
-collision has less margin. Close to the limit the fluctuations are also too large at long wavelengths
-(`docs/validation.md`, Fluctuating fluid). Molecular simulations of water have $`\tau \ge 0.52`$ and
-$`k_BT \sim 10^{-5}`$, far from the limit, and the warning for $`\tau`$ below 0.505 (section 6) covers this range.
+is unstable only at $`\tau`$ = 0.5001 and 0.5002 at $`k_BT = 1/3000`$ and at 0.5001 at $`k_BT = 10^{-4}`$, because
+its velocities decay. Ref. [17] uses the D3Q27 lattice, which stays stable down to $`\tau = 0.5001`$ at
+$`k_BT = 1/3000`$ ($`256^3`$ nodes, $`5\times 10^5`$ steps, another code and no Mach number limit): D3Q19 with the
+regularized collision may have less margin, a hypothesis that these runs do not isolate. Close to the limit the
+fluctuations are also too large at long wavelengths
+(`docs/validation.md`, Fluctuating fluid). Water at $`\Delta x`$ = 0.5 nm has $`\tau = 0.62`$ at
+$`\Delta t`$ = 0.01 ps (0.52 at 2 fs) and $`k_BT \le 1.3\cdot 10^{-5}`$, far from the limit; finer lattices give
+larger $`k_BT`$ (below), and the warning for $`\tau`$ below 0.505 (section 6) covers the range of $`\tau`$.
 
 **Size of the fluctuations.** The fluctuating lattice Boltzmann method holds only small fluctuations: with large ones
 the nonlinear terms of the equilibrium make it unstable (above). Their size on the lattice is $`k_BT`$ in lattice
@@ -1212,10 +1291,20 @@ part $`\zeta`$ of a node at equilibrium, whose density, momentum and ghost modes
 and whose stress modes have $`\sqrt{\mu\rho(1-c)}`$ (`D3Q19::equilibriumFluctuation()`, 19 normal numbers per boundary
 node and step, five float4 on the GPU platforms; the stress part of the collision of $`\mathbf x`$ is read again from
 its own normal numbers). For regularized walls the density of the wall from the mass balance takes back the part of
-$`\eta`$ along $`w_U`$, and the condition still holds. $`\zeta`$ is real for $`c \le 1`$, that is $`(1-\omega)^2 \le 1/2`$,
-$`0.586 \le \tau \le 3.41`$; outside it the stress amplitude is set to zero, the fluid next to these boundaries is
-slightly away from equilibrium, and the force prints a warning. At $`\tau = 1`$, $`c = 0`$: independent random numbers
-of variance $`\mu\rho w_q`$ for each rebuilt population. The deterministic boundary conditions are unchanged, and so
+$`\eta`$ along $`w_U`$, and the condition still holds. This realization of $`\zeta`$ is real for $`c \le 1`$, that
+is $`(1-\omega)^2 \le 1/2`$, $`0.586 \le \tau \le 3.41`$. It is a limit of the construction, not of the condition:
+only the covariance of the rebuilt directions, $`\mu\rho\,[(I - c\,P_2)\,W]_{UU}`$, is required, and it stays
+positive semidefinite up to $`c = 2`$ for a plane boundary ($`0.551 \le \tau \le 5.45`$), $`c = 1.21`$ at an edge and
+$`c = 1.14`$ at a corner. Outside the interval the force sets the independent stress amplitude to zero and keeps the
+correlated part $`-c\,[P_2 n_x]_U`$, so the stress part of the rebuilt populations has $`c`$ times its equilibrium
+variance and the fluid next to these boundaries is too hot, more and more as $`\tau`$ approaches 1/2: on the first
+fluid plane next to a regularized wall the variance of the tangential momentum is 14% above its equilibrium value at
+$`\tau = 0.55`$ and 70% above at $`\tau = 0.52`$ (plugin, Reference platform, $`k_BT = 10^{-4}`$; the linear model
+of the step gives the same, about 1% at $`\tau = 0.58`$ and 9% at $`\tau = 5`$, and similar values next to
+`DensityVelocity` faces). The force prints a warning. At $`\tau = 1`$, $`c = 0`$: on `DensityVelocity` faces
+independent random numbers of variance $`\mu\rho w_q`$ for each rebuilt population; on regularized walls the mass
+balance replaces their component along $`w_U`$, so the covariance is still $`\mu\rho W_{UU}`$ but the populations are
+not independent. The deterministic boundary conditions are unchanged, and so
 is every run without fluctuations. Up to version 0.4.0 the rebuilt populations took the random part of a collision,
 $`[n]_U`$, without the density and momentum parts and without the correlation: the tangential velocity of the first
 fluid node next to a regularized wall was 4.6% cooler (with that random part, the plane of a `DensityVelocity` face
@@ -1259,7 +1348,7 @@ Context is created: `DensityVelocity` faces, at equilibrium, and `Velocity` face
   gives a different run; a run restarted from the checkpoints is identical to the uninterrupted one; with the
   `NVE` scheme a fluctuating fluid sets particles at rest in motion.
 - Validation on an NVIDIA A100 (`docs/validation.md`, Fluctuating fluid and Stochastic tests): equilibrium spectra
-  of all 19 moments on $`64^3`$ nodes for $`\tau`$ from 0.505 to 100, with the protocol of [17] (for
+  of all 19 moments on $`64^3`$ nodes for $`\tau`$ from 0.505 to 100, with a protocol adapted from [17] (for
   $`\tau \ge 0.55`$ the equilibration ratio ER (measured over expected variance) per node within 0.5% of 1, and $`\mathrm{ER}(\lvert\mathbf k\rvert)`$ within 1.6% from
   the fourth shell on); decay of the thermal shear and sound modes as in the deterministic model; stability near
   $`\tau = 1/2`$ (above); coupled particles with both drags (above).
@@ -1334,7 +1423,8 @@ only with the CMake option `OPENMM_LBM_MPI`; without it, or with one domain, not
   solid nodes and the open faces: a population pushed into a solid node of the halo stays there, where the
   bounce-back of the node reads it. A rank sends one message to each rank it shares links with, at most 18 (6 faces
   and 12 edges: the D3Q19 lattice has no velocity along the diagonals of the cube), rather than exchanging along
-  $`x`$, $`y`$ and $`z`$ in turn and forwarding the populations of the edges; the volume is the same.
+  $`x`$, $`y`$ and $`z`$ in turn and forwarding the populations of the edges; the volume is the same to leading order
+  (the staged exchange forwards the populations of the edges twice).
 - OpenMM computes the size in bytes of an upload to the device as an `int` (`ComputeArray::upload()` and
   `uploadSubArray()`, OpenMM 8.3 to 8.6), which overflows beyond 2 GB: with one domain or with the decomposition, the
   populations of more than 14.1 million stored nodes per GPU (the block with its halo) in mixed and double precision
@@ -1343,7 +1433,10 @@ only with the CMake option `OPENMM_LBM_MPI`; without it, or with one domain, not
   kernel. The plugin itself indexes the nodes and the populations with 32-bit integers, on every platform: the
   lattice must have fewer than $`2^{31}`$ nodes, and the 19 populations of a domain with its halo fewer than
   $`2^{31}`$ entries (at most 113025455 nodes, for example $`480^3`$ but not $`490^3`$ in one domain). Creating a
-  Context beyond these limits is an error; dividing the lattice into more domains lifts the second one.
+  Context beyond these limits is an error; dividing the lattice into more domains lifts the second one on the GPU
+  platforms, while on the Reference platform every rank stores the whole lattice, which then must have fewer than
+  113025455 nodes. The check counts one layer of halo nodes on each side of a divided axis: with the Keys stencil the
+  GPU platforms store two, so a domain close to the limit can exceed it with Keys without an error.
 - The sums of the removal of the fluid momentum and of the force on the walls, and the Mach number, are reduced over
   the block (on the device by work group or per node, then on the host) and then over the ranks as on the Reference
   platform. A fluctuating fluid draws its
@@ -1454,10 +1547,12 @@ only with the CMake option `OPENMM_LBM_MPI`; without it, or with one domain, not
   the force: the random numbers already drawn for the next step, the force on the walls of the last step and, on the
   Reference platform, the state of the generator of the force. The random number generators belong to the Context of
   each rank and cannot be divided among the domains of another decomposition: OpenMM's generator on the GPU platforms
-  keeps one state per thread, sized by the number of nodes of the domain, and can be seeded only once. So a checkpoint
+  keeps one state per thread (a number set by the device) and fills a buffer sized by the number of nodes of the
+  domain, so its sequence depends on the domain, and it can be seeded only once. So a checkpoint
   loaded with the same decomposition continues the run bit for bit, rank by rank; with another decomposition the
   populations are restored exactly, the particles from their State, which needs no generator (exactly in double
-  precision; in mixed and single precision a position outside the box is rounded to float when it is set again), every
+  precision; in single precision a position outside the box is rounded to float when it is set again, in mixed
+  precision only its last bits change), every
   rank keeps the generator of its new Context, and the run continues with new random numbers. Without random numbers (no
   fluctuations, temperature zero) the run does not depend on the decomposition, so it continues as the uninterrupted
   one: exactly in double precision; in mixed and single precision to rounding, because OpenMM keeps the positions in
@@ -1494,7 +1589,8 @@ the explicit drag and $`\mathbf u_j = (\mathbf j_j + \mathbf G_j/2)/\rho_j`$ for
 schemes). A solid node of a stencil is a wall at rest of infinite mass: its velocity is zero and its share of the
 reaction goes to the wall, which extends the rule of the nearest node (section 2, Walls). The nearest node is the
 kernel $`\phi(r) = 1`$ for $`-1/2 \le r < 1/2`$ and 0 elsewhere. Three kernels are
-selected with `setInterpolationStencil()` (`internal/LBMStencils.h`, the same on every platform):
+selected with `setInterpolationStencil()` (`internal/LBMStencils.h` on the Reference platform, and the same formulas
+in `platforms/common/src/kernels/lbmCoupling.cc` on the GPU platforms, evaluated in the mixed type):
 
 | Stencil | Nodes | $`\phi(r)`$, with $`s = \lvert r\rvert`$, and 0 elsewhere | Kernel |
 |---|---|---|---|
@@ -1526,8 +1622,9 @@ fluctuation-dissipation balance below requires.
 **Momentum and angular momentum.** The weights sum to one, so the nodes receive $`-\mathbf F_k`$ in total, and the
 total momentum of particles, fluid and walls is conserved exactly, as with the nearest node. The first moment of the
 weights vanishes, so the spread reaction has no torque about the particle,
-$`\sum_j \xi_j\,(\mathbf x_j - \mathbf X)\times(-\mathbf F) = 0`$: the exchange of momentum between a particle and
-the fluid carries no angular momentum. With the nearest node the reaction acts at a node up to
+$`\sum_j \xi_j\,(\mathbf x_j - \mathbf X)\times(-\mathbf F) = 0`$: the coupling exerts no net torque, and the
+angular momentum $`\mathbf X\times\mathbf F`$ that the particle gains is the one that the fluid loses. With the
+nearest node the reaction acts at a node up to
 $`\sqrt3\,\Delta x/2`$ away from the particle.
 
 **Dissipation and fluctuation-dissipation balance.** Because interpolation and spreading use the same weights, the
@@ -1556,11 +1653,13 @@ overlap or not. In discrete time, in lattice units ($`\Delta t = 1`$, masses in 
   stencils of several particles overlap, provided the linear system of the centred drag (below) is solved exactly.
 - The collision of the fluctuating fluid (section 7) keeps the same distribution of the node momenta, independent
   of the other moments, and streaming permutes the populations, so with the centred drag the canonical distribution
-  of fluid and particles is an exact stationary state of the coupled model. Checked in the linearized lattice
+  of fluid and particles is an exact stationary state of the coupled model, linearized and with the particles at
+  fixed positions. Checked in the linearized lattice
   ($`4^3`$ nodes, one particle at a node, at the centre of a cell and at a generic point, two particles with
   overlapping stencils, $`\tau`$ = 0.62 to 3.51, $`m/m_c`$ = 1.33 to 13.3): the stationarity condition holds to
   3e-16 with every stencil, against 2e-3 to 0.2 for the explicit drag. The half-step temperature of the centred
-  drag in the fluctuating fluid therefore stays exact with the stencils. The plugin, with the particles held at their
+  drag in the fluctuating fluid therefore stays exact with the stencils in this model. The plugin, with the particles
+  held at their
   positions on the same lattice, gives the temperatures of the exact stationary state of the linearized model, for
   every stencil, both drags and both fluids, within 0.2%; free particles in the fluctuating fluid have the exact
   half-step temperature within the statistical error.
@@ -1668,8 +1767,9 @@ face moving with $`U`$ the error is $`fU/(n + 1)`$, up to 5.9% of $`U`$ with $`n
 checks the interpolated velocity near the faces for every kernel). Two other rules were considered and set aside: the
 nodes beyond a face holding the value that the face imposes keep linear fields exact at a `Velocity` face, but at a
 `Density` face the velocity beyond it depends on the fluid while its share of the reaction would leave the box, so
-interpolation and spreading would no longer be transposes; a stencil truncated at the face and renormalized is not
-defined in the cell between node $`n - 1`$ and the end of the box, where the weights of the nodes inside vanish. With
+interpolation and spreading would no longer be transposes; a stencil truncated at the face and renormalized gives
+the weights of the rule above with the trilinear kernel, and with the three-point and Keys kernels it loses the first
+moment near the face as that rule does, so it keeps no linear field exact either. With
 the fluctuating fluid and the centred drag, particles near `Velocity` faces have the set temperature with every
 stencil, also in the cell between node $`n - 1`$ and the end of the box; near a `Density` face they are hotter, up to
 8% within four nodes, with the nearest node as well, where the fluid alone is hotter too: in its velocity across the
@@ -1701,19 +1801,21 @@ of the nearest node of the lattice (Open faces, above), whose block and halo hol
 
 1. J. Latt and B. Chopard, Math. Comput. Simul. 72, 165 (2006): regularized collision.
 2. Z. Guo, C. Zheng and B. Shi, Phys. Rev. E 65, 046308 (2002): forcing scheme.
-3. accLB, Procedia Comput. Sci. 267, 40-51 (2025), doi:10.1016/j.procs.2025.08.231, eq. 6:
+3. M. Lauricella, A. Mukherjee, L. Brandt, S. Succi, D. Izbassarov and A. Montessori, accLB, Procedia Comput. Sci.
+   267, 40-51 (2025), doi:10.1016/j.procs.2025.08.231, eq. 6:
    $`f = f^{\mathrm{eq}} + (1 - \omega)\, f^{\mathrm{neq}} + S/2`$, with $`f^{\mathrm{neq}} = f - f^{\mathrm{eq}} + S/2`$
    and its second-order Hermite coefficient in eq. 7.
-4. LBFAST, Procedia Comput. Sci. 286, 34-47 (2026), doi:10.1016/j.procs.2026.08.017, eq. 3, with
+4. M. Lauricella, A. Montessori, G. Amati, F. Spiga, A. Tiribocchi, M. Bernaschi and S. Succi, LBFAST, Procedia
+   Comput. Sci. 286, 34-47 (2026), doi:10.1016/j.procs.2026.08.017, eq. 3, with
    $`f^{\mathrm{neq}} = f - f^{\mathrm{eq}} + S/2`$.
 5. P. Ahlrichs and B. Dünweg, J. Chem. Phys. 111, 8225 (1999): frictional particle-fluid coupling.
 6. B. Dünweg and A. J. C. Ladd, Adv. Polym. Sci. 221, 89 (2009): review of lattice Boltzmann for soft matter.
 7. J. Latt, Choice of units in lattice Boltzmann simulations, LBMethod.org (2008).
 8. I. Ginzburg, F. Verhaeghe and D. d'Humières, Commun. Comput. Phys. 3, 427 (2008): two-relaxation-time
    scheme, magic parameter $`\Lambda`$ and exact bounce-back solutions.
-9. A. J. C. Ladd, J. Fluid Mech. 271, 285 (1994): lattice Boltzmann simulations of particulate
-   suspensions, part 1, theoretical foundation.
-10. A. J. C. Ladd, J. Fluid Mech. 271, 311 (1994): part 2, numerical results.
+9. A. J. C. Ladd, J. Fluid Mech. 271, 285 (1994): Numerical simulations of particulate suspensions via a discretized
+   Boltzmann equation. Part 1. Theoretical foundation.
+10. A. J. C. Ladd, J. Fluid Mech. 271, 311 (1994): Part 2. Numerical results.
 11. T. Krüger, H. Kusumaatmaja, A. Kuzmin, O. Shardt, G. Silva and E. M. Viggen, The Lattice Boltzmann
     Method: Principles and Practice (Springer, 2017).
 12. R. D. Groot and P. B. Warren, J. Chem. Phys. 107, 4423 (1997): dissipative particle dynamics, the
