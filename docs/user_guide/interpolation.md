@@ -329,8 +329,9 @@ For each coupled particle, at every step:
 
 1. it finds the nodes of the stencil and their weights, as above (after bringing the particle back into the periodic
    box);
-2. it computes the velocity of the fluid at each node, momentum divided by density, $`\mathbf u_j = \mathbf j_j/\rho_j`$,
-   and the velocity seen, $`\mathbf u = \sum_j W_j \mathbf u_j`$;
+2. it computes the velocity of the fluid at each node, $`\mathbf u_j = \mathbf j_j/\rho_j`$ with the explicit drag and
+   $`\mathbf u_j = (\mathbf j_j + \mathbf G_j/2)/\rho_j`$ with the centred drag, $`\mathbf G_j`$ being the force on the node
+   ([theory.md](../theory.md), section 9), and the velocity seen, $`\mathbf u = \sum_j W_j \mathbf u_j`$;
 3. it computes the drag and random force $`\mathbf F`$ on the particle (with the centred drag, particles whose
    stencils share nodes are solved together: [theory.md](../theory.md), section 9);
 4. it gives each node the reaction $`-W_j\mathbf F`$.

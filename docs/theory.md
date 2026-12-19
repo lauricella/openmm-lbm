@@ -75,7 +75,8 @@ and leaves density and momentum unchanged. These identities were checked in exac
 lattice, with random populations off equilibrium and random forces. In $`\Pi^{\mathrm{neq}}`$ the $`-c_s^2 I`$ part
 of $`H^{(2)}`$ does not contribute, because the equilibrium has the same density as the populations and
 $`\sum_i (f_i - f_i^{\mathrm{eq}}) = 0`$: $`\Pi^{\mathrm{neq}}`$ is also the plain second moment of
-$`f - f^{\mathrm{eq}}`$, which is how the plugin computes it.
+$`f - f^{\mathrm{eq}}`$. The plugin sums $`H^{(2)}(\mathbf c_i)\,(f_i - f_i^{\mathrm{eq}})`$ with the whole polynomial;
+the two sums differ only by rounding.
 
 The forcing is checked by the Poiseuille flows driven by a body force, between bounce-back walls and between
 regularized walls, whose steady profiles match the exact solutions of the scheme (`docs/validation.md`, Fluid on its
@@ -90,11 +91,13 @@ of the forced model, with $`\mathbf F`$ from the body acceleration.
 The update is thread-safe and uses a single copy of the populations:
 
 1. A first kernel computes $`\rho`$, $`\mathbf j`$ and $`\Pi^{\mathrm{neq}}`$ at every node from its populations.
-2. A second kernel reads only these moments at a node and writes the 19 post-collision populations
-   to the neighbouring nodes (push streaming).
+2. A second kernel reads these moments at a node, with the force density of the node and, with a fluctuating
+   fluid, its random numbers, and writes the 19 post-collision populations to the neighbouring nodes (push
+   streaming).
 
-Each population of the destination is written by exactly one thread. The removal of the fluid momentum
-sits between the two kernels; on the CUDA, OpenCL and HIP platforms its sums are reduced in two stages
+Each population of the destination is written by exactly one thread. The removal of the fluid momentum and the
+coupling of the particles sit between the two kernels (section 2, Order in the lattice step); on the CUDA, OpenCL
+and HIP platforms the sums of the removal are reduced in two stages
 (by work group, then over the work groups in a fixed order), without atomic operations, so that runs are
 reproducible. The kernels of these platforms (`platforms/common/src/kernels/lbmFluid.cc`) repeat the
 arithmetic of the Reference platform; they differ from it only by rounding, since the GPU compilers
@@ -403,7 +406,9 @@ as in Ahlrichs and Dünweg [5], reviewed in [6]). Each coupled particle $`k`$ of
 - `EulerMaruyama`, the default: friction and random force as above.
 - `NVE`: friction only, with no random force whatever the temperature, that is the same scheme at zero
   temperature.
-- With either scheme the total momentum of particles, fluid and walls is conserved. The total kinetic energy, sum of
+- With either scheme the total momentum of particles, fluid and walls is conserved when the removal of the fluid
+  momentum is switched off (`setFluidMomentumRemovalFrequency(0)`; by default it is removed at every step, Momentum
+  removal below). The total kinetic energy, sum of
   $`\rho u^2\Delta x^3/2`$ over the fluid nodes and $`m v^2/2`$ over the particles, is not conserved. The drag
   dissipates about $`\gamma m\,\lvert\mathbf v - \mathbf u\rvert^2\,\Delta t`$ per step. The viscosity damps the
   motion of the fluid, and in an isothermal lattice Boltzmann model the energy damped by viscosity leaves the model
@@ -766,7 +771,9 @@ The default frequency is 1, every step. The plugin sums $`\rho`$ and $`\mathbf j
 $`\mathbf u_{\mathrm{cm}} = \sum\mathbf j/\sum\rho`$ and applies
 $`\mathbf j \leftarrow \mathbf j - \rho\,\mathbf u_{\mathrm{cm}}`$ at every node; $`\Pi^{\mathrm{neq}}`$ is left
 unchanged. The populations are then rebuilt from the corrected moments by the collision. The sums use two-stage
-reductions without atomic operations.
+reductions without atomic operations. The removal takes momentum out of the fluid, so the statements on the
+conservation of the total momentum of particles, fluid and walls in this document hold with the removal switched
+off.
 
 **Fluid update.** The fluid is advanced once per time step. `VerletIntegrator::step()` calls
 `ContextImpl::updateContextState()` before computing the forces of each step; `LBMForceImpl` uses that

@@ -562,7 +562,8 @@ To run without noise, set the temperature to 0 rather than choosing `NVE`: at 0 
 no random force and the fluid no fluctuations, the drag stays, and the run is the same as with `NVE`, bit for bit.
 `NVE` is for particles without random force in a fluid that fluctuates at a temperature above zero.
 
-The total momentum is conserved with both schemes; the kinetic energy is dissipated by the drag and by
+With the removal of the fluid momentum switched off (`setFluidMomentumRemovalFrequency(0)`), the total momentum is
+conserved with both schemes; the kinetic energy is dissipated by the drag and by
 the viscosity of the fluid ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms)).
 The scheme is saved with the force by `XmlSerializer`. It can be changed in a Context with
 `updateParametersInContext()`.

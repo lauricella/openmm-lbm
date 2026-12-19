@@ -3,6 +3,19 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
+## Unreleased
+
+### Documentation
+- The total momentum of particles, fluid and walls is conserved when the removal of the fluid momentum is switched
+  off; by default the momentum of the fluid is removed at every step (`docs/theory.md`, section 2,
+  `docs/user_guide/api_reference.md`).
+- `docs/theory.md` section 1: the second kernel of the fluid update also reads the force density of the node and,
+  with a fluctuating fluid, its random numbers; the removal of the fluid momentum and the coupling of the particles
+  run between the two kernels; the plugin computes the non-equilibrium stress with the whole second-order Hermite
+  polynomial.
+- `docs/user_guide/interpolation.md` section 4: with the centred drag the velocity of a node is
+  $`(\mathbf j + \mathbf G/2)/\rho`$.
+
 ## 0.6.10 (2026-12-14)
 
 The OPEP8 example in a Couette or a Poiseuille flow between walls, the walls and flows of the examples in a module of
