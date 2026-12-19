@@ -197,12 +197,15 @@ rest placed on the solid node.
   random part of the collision of $`\mathbf x`$ (section 7). The known populations
   of $`\mathbf x`$, and its collision, are those of any fluid node.
 - This is the thread-safe boundary condition of Lauricella et al. [24] (appendix, eqs. A4 and A5; introduced in
-  [25]): the non-equilibrium extrapolation of Guo, Zheng and Shi [26] written for the post-collision populations,
-  with the equilibrium at the imposed values on the node beyond the boundary and $`(1 - \omega)`$ times the
-  non-equilibrium part of the neighbouring fluid node, rebuilt from its stress by Hermite projection. Here it also
-  carries the Guo term of the body force and, with a fluctuating fluid, a random part, and only the unknown
-  populations are rebuilt, with $`\rho_b`$ from the mass balance below. Like the other schemes of this family
-  (wet-node schemes, section 5.3.4 of [11]) it puts the boundary on the node where the imposed values are taken.
+  [25]): the non-equilibrium extrapolation of Guo, Zheng and Shi [26], in which a node on the boundary sends into the
+  fluid the equilibrium at the imposed values plus $`(1 - \omega)`$ times the non-equilibrium part of the neighbouring
+  fluid node (their eqs. 9, 20 and 21), here applied after the streaming by the fluid node $`\mathbf x`$ itself, which
+  rebuilds the populations it receives from the solid nodes, with its own non-equilibrium part rebuilt from its stress
+  by Hermite projection instead of the whole $`f - f^{\mathrm{eq}}`$. Here it also carries the Guo term of the body
+  force and, with a fluctuating fluid, a random part, and only the unknown populations are rebuilt, with $`\rho_b`$
+  from the mass balance below instead of the density of the fluid node taken in [26]. Like the other schemes of this
+  family (wet-node schemes, section 5.3.4 of [11]) it puts the boundary on the node where the imposed values are
+  taken.
   Since it copies the non-equilibrium stress of $`\mathbf x`$ to that node, it solves a Couette flow, whose stress is
   uniform, exactly for every $`\tau`$, and a Poiseuille flow exactly only at $`\tau = 1`$ (below).
 - The density $`\rho_b`$ follows from the mass balance of the rebuilt links: their populations carry, in total, the

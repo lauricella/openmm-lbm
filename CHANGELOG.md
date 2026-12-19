@@ -41,6 +41,10 @@ versions the API may still change.
     applies to the whole lattice;
   - smaller corrections in `docs/theory.md`, `docs/architecture.md`, `api_reference.md`, `glossary.md`,
     `interpolation.md`, `lattice.md`, `troubleshooting.md` and the README, and the authors of references 3 and 4.
+- `docs/theory.md` section 1, regularized walls: what they take from the non-equilibrium extrapolation of Guo, Zheng
+  and Shi (reference 26), whose node on the boundary already sends post-collision populations, and how they differ
+  from it (rebuilt by the fluid node after the streaming, stress by Hermite projection, density from the mass
+  balance instead of that of the fluid node).
 
 ## 0.6.10 (2026-12-14)
 
