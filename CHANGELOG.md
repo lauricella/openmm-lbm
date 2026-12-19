@@ -15,6 +15,11 @@ versions the API may still change.
   polynomial.
 - `docs/user_guide/interpolation.md` section 4: with the centred drag the velocity of a node is
   $`(\mathbf j + \mathbf G/2)/\rho`$.
+- `docs/theory.md` section 1, exact Poiseuille flow with bounce-back: the uniform velocity offset
+  $`g\,(8\tau - 7)/(8\,(\tau - 1/2))`$ follows from the regularized collision, which relaxes the stress with
+  $`\omega`$ and the ghost moments with frequency 1 as the collision operator of Ladd, and vanishes at
+  $`\tau = 7/8`$ as found by Ladd and Verberg (new reference 32); the explanation as a two-relaxation-time scheme with
+  odd moments at frequency 1 is removed. Same comment in `tests/TestLBMFluid.h`.
 
 ## 0.6.10 (2026-12-14)
 

@@ -488,9 +488,10 @@ void testSolidNodeChecks(Platform& platform) {
  * the channel on both sides), driven by a body force along x.  With halfway bounce-back the steady profile
  * of the scheme is, in lattice units, exactly
  *   u(y) = g/(2 nu) (y - 1/2)(ny - 1/2 - y) + g (16 Lambda - 3)/(24 nu),   Lambda = (tau - 1/2)/2,
- * the solution of the two-relaxation-time scheme with Lambda = (tau - 1/2)(tau_odd - 1/2), since the
- * regularized collision relaxes the odd non-hydrodynamic moments with tau_odd = 1.  The slip term vanishes
- * at tau = 7/8.
+ * where the second term, g (8 tau - 7)/(8 (tau - 1/2)), is a uniform velocity offset: the regularized collision
+ * relaxes the stress with omega and all the ghost moments with rate 1, as the collision operator of Ladd, and
+ * with the velocity taken in the middle of the forcing the offset vanishes at tau = 7/8 (docs/theory.md,
+ * section 1).
  */
 void testPoiseuille(Platform& platform, double tau) {
     int nx = 2, ny = 12, nz = 2;

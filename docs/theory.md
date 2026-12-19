@@ -133,19 +133,22 @@ halfway bounce-back (`BounceBack`, the default, described first) or the regulari
   neighbours. The two forms move the same values, and they give the same results bit for bit on all platforms
   and precisions (`docs/validation.md`, Walls).
 
-**Exact Poiseuille flow with bounce-back.** With the regularized collision, the odd non-hydrodynamic moments relax
-with frequency 1 ($`\tau_{\mathrm{odd}} = 1`$), so the scheme behaves at the walls as a two-relaxation-time scheme
-with magic parameter $`\Lambda = (\tau - 1/2)(\tau_{\mathrm{odd}} - 1/2) = (\tau - 1/2)/2`$ [8]. For a channel
-between the walls of the solid plane $`j = 0`$ (the lattice is periodic, so the plane bounds the channel on both
-sides) driven by a body acceleration $`g`$, the steady profile of the scheme is exactly, in lattice units,
+**Exact Poiseuille flow with bounce-back.** The regularized collision relaxes the non-equilibrium stress with
+$`\omega`$ and all the ghost moments with frequency 1 (section 7), as the collision operator of Ladd [9], whose
+kinetic modes have the eigenvalue -1 ([32], section 4.2). For a channel between the walls of the solid plane $`j = 0`$
+(the lattice is periodic, so the plane bounds the channel on both sides) driven by a body acceleration $`g`$, the
+steady profile of the scheme, with the velocity $`\mathbf u = (\mathbf j + \mathbf F/2)/\rho`$ taken in the middle of
+the forcing, is exactly, in lattice units,
 
 ```math
-u(y) = \frac{g}{2\nu}\left(y - \tfrac12\right)\left(n_y - \tfrac12 - y\right) + \frac{g\,(16\Lambda - 3)}{24\nu}.
+u(y) = \frac{g}{2\nu}\left(y - \tfrac12\right)\left(n_y - \tfrac12 - y\right) + \frac{g\,(8\tau - 7)}{8\,(\tau - 1/2)}.
 ```
 
-The curvature is the exact one for every $`\tau`$; the second term is a slip that shifts the effective wall by
-$`(3 - 16\Lambda)/(12H)`$, with $`H = n_y - 1`$, and vanishes at $`\Lambda = 3/16`$, that is $`\tau = 7/8`$. The
-validation tests check this profile to 1e-9 (`docs/validation.md`).
+The curvature is the exact one for every $`\tau`$; the second term is a uniform velocity offset that shifts the
+effective wall by $`(7 - 8\tau)/(12H)`$, with $`H = n_y - 1`$, and vanishes at $`\tau = 7/8`$, as found by Ladd and
+Verberg for the same operator with the velocity taken in the middle of the forcing step ([32], eqs. 64 and 65: slip
+coefficient $`(8\tau - 7)/3`$; with the velocity taken before or after the force it vanishes at $`\tau = 5/4`$ or
+$`3/4`$). The validation tests check this profile to 1e-9 (`docs/validation.md`).
 
 **Force on the walls: momentum exchange.** The momentum that the fluid gives to the solid nodes is
 measured with the momentum exchange method of Ladd [9, 10] ([11], section 5.4.3.1, eqs. 5.79 and
@@ -1754,3 +1757,6 @@ of the nearest node of the lattice (Open faces, above), whose block and halo hol
 30. C. S. Peskin, Acta Numer. 11, 479 (2002), doi:10.1017/S0962492902000077: the immersed boundary method.
 31. C. Denniston, N. Afrasiabian, M. G. Cole-André, F. E. Mackay, S. T. T. Ollila and T. Whitehead, Comput. Phys.
     Commun. 275, 108318 (2022), doi:10.1016/j.cpc.2022.108318: LAMMPS lb/fluid fix version 2.
+32. A. J. C. Ladd and R. Verberg, J. Stat. Phys. 104, 1191 (2001), doi:10.1023/A:1010414013942: lattice-Boltzmann
+    simulations of particle-fluid suspensions; section 4.2, collision operator with the kinetic modes at eigenvalue
+    -1; section 6.1, slip of bounce-back walls.
