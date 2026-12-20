@@ -313,8 +313,8 @@ void ReferenceCalcLBMForceKernel::beginStep(ContextImpl& context) {
     stepPending = true;
 
     // A coupled particle whose nearest node is solid and that moves into the wall, v.n > 0 with n the normal
-    // pointing into the wall, has every component of its velocity reversed, as for a no-slip wall.  A particle
-    // that already moves out of the wall keeps its velocity.  This is done here, at the start of the step,
+    // pointing into the wall, has every component of its velocity reversed.  A particle that already moves out
+    // of the wall keeps its velocity.  This is done here, at the start of the step,
     // where OpenMM's AndersenThermostat also changes velocities, so that the coupling and the integrator see
     // the new values.  The wall receives the momentum 2 m v taken from the particle.  With the domain decomposition
     // every rank reflects its copy of the particles, and rank 0 alone counts the momentum of the wall.

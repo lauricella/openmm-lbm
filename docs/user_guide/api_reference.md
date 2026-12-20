@@ -301,7 +301,7 @@ give no-slip walls, accurate to second order in the lattice spacing, and conserv
 | where the wall is | halfway between the solid node and the first fluid node | on the solid nodes |
 | channel between the solid planes $`j = 0`$ and $`j = n_y - 1`$ | walls at $`y = \Delta x/2`$ and $`(n_y - 3/2)\Delta x`$ | walls at $`y = 0`$ and $`(n_y - 1)\Delta x`$ |
 | exact Poiseuille flow at | $`\tau = 7/8`$ | $`\tau = 1`$ |
-| with fluid fluctuations | exact thermal equilibrium next to the wall: the wall returns the fluctuations it receives (thermal accommodation zero, [theory.md](../theory.md#7-fluctuating-fluid-implemented-on-all-platforms), Walls) | exact thermal equilibrium next to the wall for $`0.586 \le \tau \le 3.41`$ (version 0.5.0; before, the momentum along the wall of the first node was 3 to 5% low) |
+| with fluid fluctuations | exact thermal equilibrium next to the wall within the linearized model: the wall returns the fluctuations it receives and adds no noise of its own ([theory.md](../theory.md#7-fluctuating-fluid-implemented-on-all-platforms), Walls) | exact thermal equilibrium next to the wall within the linearized model for $`0.586 \le \tau \le 3.41`$ (version 0.5.0; before, the momentum along the wall of the first node was 3 to 5% low) |
 | platforms | all | all |
 
 If you do not know which one to use, keep the default. The `Regularized` scheme is the thread-safe boundary
@@ -321,20 +321,25 @@ True
 
 ### `getWallForce(context)`
 
-Returns the force exerted on the solid nodes during the last lattice step, as a `Vec3` in kJ/mol/nm.
-It is the momentum given to the walls, divided by the time step, by:
+Returns the momentum transferred to the walls (the solid nodes) during the last lattice step, divided by the
+duration of the step, as a `Vec3` in kJ/mol/nm: the force that the fluid and the coupled particles exert on the
+walls. The momentum is transferred by:
 - the fluid, through bounce-back (momentum exchange method of Ladd,
   [theory.md](../theory.md#solid-nodes-and-walls)) or, with `Regularized` walls, as the momentum of the
   populations that stream into the solid nodes minus the momentum that the walls put into their fluid nodes
   when they rebuild them;
-- the coupled particles: the reaction of particles at solid nodes and their reflections. The fluid nodes next
-  to the walls are fluid nodes like the others: the reaction there stays in the fluid.
+- the coupled particles: the reactions of their coupling forces assigned to solid nodes, also through the
+  interpolation stencils, and the momentum $`2m\mathbf v`$ of the particles reflected at the walls. The fluid nodes
+  next to the walls are fluid nodes like the others: the reaction there stays in the fluid.
 
-It is zero before the first step and without solid nodes. With it, the total momentum of particles, fluid and walls
-is conserved when the removal of the fluid momentum is off, without body force and open faces. In a steady flow driven
-by a body acceleration $`\mathbf g`$ it equals $`\mathbf g`$ times the mass of
-the fluid. It is the total over all solid nodes: the force on each wall separately is not available. It does not
-advance the fluid.
+It is zero before the first step and without solid nodes. The walls are fixed and have no momentum of their own: the
+force closes the momentum balance of particles and fluid. With the removal of the fluid momentum off, in each step
+the momentum of particles and fluid changes by the impulse exchanged with the outside (the body force, the other
+forces of the System whose sum on the particles is not zero, the changes of the velocities made by a thermostat)
+minus `getWallForce()` times the time step, and minus the momentum that leaves through open faces, which is not
+counted ([theory.md](../theory.md#solid-nodes-and-walls)). In a steady flow driven by a body acceleration
+$`\mathbf g`$, without coupled particles, it equals $`\mathbf g`$ times the mass of the fluid. It is the total over
+all solid nodes: the force on each wall separately is not available. It does not advance the fluid.
 
 ## Open faces
 
@@ -573,9 +578,11 @@ no random force and the fluid no fluctuations, the drag stays, and the run is th
 fluctuations, bit for bit.
 `NVE` is for particles without random force in a fluid that fluctuates at a temperature above zero.
 
-With the removal of the fluid momentum switched off (`setFluidMomentumRemovalFrequency(0)`), without body force and
-open faces, the total momentum is conserved with both schemes; the kinetic energy is dissipated by the drag and by
-the viscosity of the fluid ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms)).
+With both schemes the coupling neither creates nor removes momentum: with the removal of the fluid momentum switched
+off (`setFluidMomentumRemovalFrequency(0)`), the momentum of particles and fluid is constant without walls, body
+force, external forces on the particles and open faces, and with walls it changes by the momentum transferred to them
+([`getWallForce()`](#getwallforcecontext)). The kinetic energy is dissipated by the drag and by the viscosity of the
+fluid ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms)).
 The scheme is saved with the force by `XmlSerializer`. It can be changed in a Context with
 `updateParametersInContext()`.
 

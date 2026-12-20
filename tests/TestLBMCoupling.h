@@ -409,9 +409,10 @@ void testWallReflectionDirection(Platform& platform) {
 }
 
 /**
- * With walls the total momentum of particles, fluid and walls is conserved, the momentum given to the walls
- * being the sum of getWallForce() dt over the steps.  The fluid flows against the walls j = 0 and j = 4, one
- * particle is reflected by a wall, and all particles feel drag and random force.
+ * With fixed walls, the removal of the fluid momentum switched off, and without body force and open faces, the
+ * momentum of particles and fluid changes only by the momentum transferred to the walls, the sum of getWallForce() dt
+ * over the steps: P(t) + sum F_wall dt = P(0).  The fluid flows against the walls j = 0 and j = 4, one particle is
+ * reflected by a wall, and all particles feel drag and random force.
  */
 void testWallMomentumBalance(Platform& platform, LBMForce::DragScheme drag=LBMForce::Explicit,
         LBMForce::WallScheme wallScheme=LBMForce::BounceBack) {

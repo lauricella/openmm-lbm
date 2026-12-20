@@ -6,9 +6,21 @@ versions the API may still change.
 ## Unreleased
 
 ### Documentation
-- The total momentum of particles, fluid and walls is conserved when the removal of the fluid momentum is switched
-  off; by default the momentum of the fluid is removed at every step (`docs/theory.md`, section 2,
-  `docs/user_guide/api_reference.md`).
+- The momentum balance with the walls, which are fixed, replaces the statements that the total momentum of particles,
+  fluid and walls is conserved: `getWallForce()` is the momentum transferred to the walls during the last lattice
+  step divided by its duration, and with the removal of the fluid momentum switched off the momentum of particles and
+  fluid changes in each step by the impulse exchanged with the outside minus the momentum transferred to the walls and
+  the momentum that leaves through open faces (`docs/theory.md`, sections 1, 2 and 9,
+  `docs/user_guide/api_reference.md`, `docs/user_guide/examples.md`, `docs/validation.md`, the documentation of
+  `getWallForce()` in `LBMForce.h`); by default the momentum of the fluid is removed at every step. The balance is
+  written for the lattice momentum $`\mathbf j`$ of the fluid; the hydrodynamic momentum of `getFluidFields()`
+  differs from it by $`M\mathbf g\,\Delta t/2`$, which drops out of the change over a step when the mass and the
+  acceleration are constant, not necessarily with open faces.
+- `docs/theory.md` section 7, Walls: the bounce-back returns the fluctuations it receives and adds no independent
+  noise, which is no longer described as a thermal accommodation coefficient equal to zero, a quantity that the
+  isothermal model does not define (also in `docs/user_guide/api_reference.md`, wall schemes).
+- The thermal equilibrium of the fluid next to the walls is exact within the linearized model (`docs/theory.md`,
+  section 1, `docs/user_guide/api_reference.md`, wall schemes, the documentation of `BounceBack` in `LBMForce.h`).
 - `docs/theory.md` section 1: the second kernel of the fluid update also reads the force density of the node and,
   with a fluctuating fluid, its random numbers; the removal of the fluid momentum and the coupling of the particles
   run between the two kernels; the plugin computes the non-equilibrium stress with the whole second-order Hermite

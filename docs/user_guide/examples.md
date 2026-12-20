@@ -121,8 +121,9 @@ Notes:
   so the channel is infinite along the flow.
 - **Momentum removal.** It must be off (`setFluidMomentumRemovalFrequency(0)`): otherwise the plugin
   would subtract the momentum given by the acceleration.
-- **Force on the walls.** `getWallForce()` measures the momentum that the fluid gives to the solid nodes
-  (momentum exchange method). In the steady state it balances the body force on the fluid.
+- **Force on the walls.** `getWallForce()` returns the momentum that the fluid transfers to the solid nodes
+  during the last lattice step (momentum exchange method), divided by the duration of the step. In the steady
+  state it balances the body force on the fluid.
 - **Changing a parameter during the run.** `updateParametersInContext()` applies the new body
   acceleration from the next step, without touching the fluid. After the driving stops, the flow decays
   at the rate of the slowest viscous mode of the channel.

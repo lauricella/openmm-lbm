@@ -107,8 +107,8 @@ public:
         /**
          * Halfway bounce-back: a population that streams from a fluid node into a solid node returns to the fluid node
          * with the opposite velocity.  The wall lies halfway between the solid node and the fluid node.  Mass is
-         * conserved exactly, and with fluid fluctuations the fluid next to the walls is in exact thermal equilibrium.
-         * This is the default.
+         * conserved exactly, and with fluid fluctuations the fluid next to the walls is in exact thermal equilibrium
+         * within the linearized model.  This is the default.
          */
         BounceBack = 0,
         /**
@@ -633,12 +633,15 @@ public:
      */
     double getFluidMachNumber(OpenMM::Context& context) const;
     /**
-     * Get the force exerted on the walls during the last lattice step, measured in kJ/mol/nm: the momentum given to
-     * the walls by the fluid and by the coupled particles, divided by the time step.  The fluid gives it through
-     * bounce-back (momentum exchange method of Ladd) or, with the Regularized wall scheme, as the populations that
-     * stream into the solid nodes minus the momentum that the walls put into their fluid nodes when they rebuild
-     * them.  The particles give it through their coupling forces at solid nodes and their reflections.  It is zero before the first step and without solid
-     * nodes.  With it, the total momentum of particles, fluid and walls is conserved.
+     * Get the force exerted on the walls, measured in kJ/mol/nm: the momentum transferred to the walls (the solid
+     * nodes) by the fluid and by the coupled particles during the last lattice step, divided by the duration of the
+     * step.  The fluid transfers it through bounce-back (momentum exchange method of Ladd) or, with the Regularized
+     * wall scheme, as the momentum of the populations that stream into the solid nodes minus that of the populations
+     * that the walls rebuild in their fluid nodes.  The particles transfer it through the reactions of their coupling
+     * forces assigned to solid nodes and through their reflections.  It is zero before the first step and without
+     * solid nodes.  The walls are fixed: with the removal of the fluid momentum switched off, in each step the
+     * momentum of particles and fluid changes by the impulse of the external forces minus this force times the step,
+     * and minus the momentum that leaves through open faces (docs/theory.md, section 1).
      *
      * @param context    the Context in which to get the force
      */

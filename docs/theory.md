@@ -174,11 +174,29 @@ measured with the momentum exchange method of Ladd [9, 10] ([11], section 5.4.3.
   drag the reaction $`-\mathbf S`$ of a solid node is stored with the first particle of the node), and the host sums
   them in particle order.
 
-`getWallForce()` returns the sum of these contributions over the last lattice step, divided by $`\Delta t`$. With
-it the total momentum of particles, fluid and walls changes only by the body force, $`M\mathbf g\,\Delta t`$ per step
-with $`M`$ the mass of the fluid, when the removal of the fluid momentum is off (section 2) and there are no open
-faces, and in a steady channel flow the force on the walls equals the body force on the fluid
-(`docs/validation.md`).
+`getWallForce()` returns the momentum transferred to the walls during the last lattice step, the sum of these
+contributions, divided by the duration $`\Delta t`$ of the step: the force $`\mathbf F_{\mathrm{wall}}`$ that fluid and
+particles exert on the walls. The walls are fixed and have no momentum of their own that evolves, so this force does
+not enter a conservation law but the momentum balance of particles and fluid. With $`\mathbf P`$ the momentum of the
+particles plus the lattice momentum of the fluid, the sum of $`\mathbf j\,\Delta x^3`$ over the fluid nodes with
+$`\mathbf j = \sum_i \mathbf c_i f_i`$ the momentum of the populations stored at the end of the step, and
+with the removal of the fluid momentum switched off (section 2), every step gives
+
+```math
+\mathbf P(t + \Delta t) - \mathbf P(t) = \mathbf I_{\mathrm{ext}} - \mathbf F_{\mathrm{wall}}\,\Delta t
+- \mathbf I_{\mathrm{open}},
+```
+
+where $`\mathbf I_{\mathrm{ext}}`$ is the impulse exchanged with the outside in the step: the body force,
+$`M\mathbf g\,\Delta t`$ with $`M`$ the mass of the fluid, the sum of the other forces of the System on the particles
+(zero for internal forces, not for an external field or a wall potential) times $`\Delta t`$, and the changes of the
+velocities made by a thermostat of OpenMM. $`\mathbf I_{\mathrm{open}}`$ is the momentum that leaves through the open
+faces, which the plugin does not compute. The hydrodynamic momentum of the fluid returned by `getFluidFields()`, the
+sum of $`\rho\mathbf u\,\Delta x^3`$ with $`\rho\mathbf u = \mathbf j + \rho\mathbf g\,\Delta t/2`$, differs from the
+lattice momentum by $`M\mathbf g\,\Delta t/2`$. The difference cancels in the change from one step to the next when
+the mass and the acceleration are constant, so that the balance holds for the hydrodynamic momentum too, but not
+necessarily with open faces, through which the mass of the fluid changes. In a steady channel flow without coupled
+particles the force on the walls equals the body force on the fluid (`docs/validation.md`).
 
 **Regularized walls** (`setWallScheme(Regularized)`). The fluid nodes next to the solid nodes, the
 boundary nodes, rebuild the populations that would come from the solid nodes as those of a node of fluid at
@@ -258,10 +276,11 @@ and mixed precision, 5e-5 in single precision.
 **Which wall to choose.** Both are second order and conserve mass exactly. Differences:
 - Where the wall is: halfway between the fluid and the solid nodes with bounce-back (exact Poiseuille flow at
   $`\tau = 7/8`$), on the solid nodes with regularized walls (exact at $`\tau = 1`$).
-- With fluid fluctuations bounce-back walls are in exact thermal equilibrium with the fluid: bounce-back
-  permutes the populations and keeps the Gaussian equilibrium state, so the fluctuations of all modes keep
-  their equilibrium variance next to the walls. Regularized walls are in exact thermal equilibrium too, with
-  the random part of their rebuilt populations of section 7 (version 0.5.0), for $`0.586 \le \tau \le 3.41`$; up to
+- With fluid fluctuations bounce-back walls are in exact thermal equilibrium with the fluid within the linearized
+  model: bounce-back permutes the populations and keeps the Gaussian equilibrium state, so the fluctuations of all
+  modes keep their equilibrium variance next to the walls. Regularized walls are in exact thermal equilibrium within
+  the linearized model too, with the random part of their rebuilt populations of section 7 (version 0.5.0), for
+  $`0.586 \le \tau \le 3.41`$; up to
   version 0.4.0 the momentum along the wall of the boundary node was 3 to 4% low and some stress and ghost modes
   up to 9% low ($`\tau = 0.8`$, `docs/validation.md`).
 - With `Density` faces (below) bounce-back walls let a spurious staggered mode survive, which the `Density`
@@ -441,9 +460,11 @@ default without fluctuations of the fluid, section 7). Each coupled particle $`k
 - `NVE`: friction only, with no random force whatever the temperature. Without fluid fluctuations it is the same
   scheme at zero temperature; with them the fluid still fluctuates at the temperature of the force, and the particles
   are thermalized only through the fluid (`setFluidFluctuations()`, section 7).
-- With either scheme the total momentum of particles, fluid and walls is conserved when the removal of the fluid
-  momentum is switched off (`setFluidMomentumRemovalFrequency(0)`; by default it is removed at every step, Momentum
-  removal below), without body force and open faces. The total kinetic energy, sum of
+- With either scheme the coupling neither creates nor removes momentum. When the removal of the fluid momentum is
+  switched off (`setFluidMomentumRemovalFrequency(0)`; by default it is removed at every step, Momentum removal
+  below), the momentum of particles and fluid changes only by the impulses exchanged with the walls and with the
+  outside, as in the balance of section 1 (Solid nodes and walls), and it is constant without walls, body force,
+  external forces on the particles and open faces. The total kinetic energy, sum of
   $`\rho u^2\Delta x^3/2`$ over the fluid nodes and $`m v^2/2`$ over the particles, is not conserved. The drag
   dissipates about $`\gamma m\,\lvert\mathbf v - \mathbf u\rvert^2\,\Delta t`$ per step. The viscosity damps the
   motion of the fluid, and in an isothermal lattice Boltzmann model the energy damped by viscosity leaves the model
@@ -677,9 +698,10 @@ $`\mathbf R_k`$:
 \end{aligned}
 ```
 
-$`\mathbf S`$ is the sum of the forces $`\mathbf F_k`$ and the node receives $`-\mathbf S`$, so the total momentum
-is conserved exactly, random force included. A solid node is a wall at rest of infinite mass:
-$`\mathbf u_c(t) = 0`$, and the term $`aM/m_c`$ drops out. The particles of a node are summed in particle order, as
+$`\mathbf S`$ is the sum of the forces $`\mathbf F_k`$ and the node receives $`-\mathbf S`$, so the momentum that the
+particles gain is the one that the node loses, random force included. A solid node is a wall at rest of infinite
+mass: $`\mathbf u_c(t) = 0`$, the term $`aM/m_c`$ drops out, and $`-\mathbf S`$ is transferred to the wall
+(`getWallForce()`, section 1). The particles of a node are summed in particle order, as
 for the reaction of the explicit drag. The force $`\mathbf F^{\mathrm c}_k`$ is read from OpenMM's forces after the
 other forces of the System have been computed, so:
 - `LBMForce` must be the last force of the System (checked when the Context is created). On the Reference
@@ -839,9 +861,8 @@ The default frequency is 1, every step. The plugin sums $`\rho`$ and $`\mathbf j
 $`\mathbf u_{\mathrm{cm}} = \sum\mathbf j/\sum\rho`$ and applies
 $`\mathbf j \leftarrow \mathbf j - \rho\,\mathbf u_{\mathrm{cm}}`$ at every node; $`\Pi^{\mathrm{neq}}`$ is left
 unchanged. The populations are then rebuilt from the corrected moments by the collision. The sums use two-stage
-reductions without atomic operations. The removal takes momentum out of the fluid, so the statements on the
-conservation of the total momentum of particles, fluid and walls in this document hold with the removal switched
-off.
+reductions without atomic operations. The removal takes momentum out of the fluid, so the momentum balances of this
+document (section 1, Solid nodes and walls, and the coupling schemes above) hold with the removal switched off.
 
 **Fluid update.** The fluid is advanced once per time step. `VerletIntegrator::step()` calls
 `ContextImpl::updateContextState()` before computing the forces of each step; `LBMForceImpl` uses that
@@ -1257,19 +1278,17 @@ for the heaviest coupled particle.
 **Walls.** The halfway bounce-back (section 1), done by the fluid nodes next to the walls, is a permutation of
 populations: it neither dissipates nor needs noise, and it is unchanged. A population comes back from the wall with
 the random part that the fluid node drew for it in its collision, so the wall returns the fluctuations it receives
-and adds none of its own: in the language of kinetic theory its thermal accommodation coefficient is zero
-($`\alpha = 0`$), while the velocity stays no-slip. Such a wall has no temperature of its own and exchanges no
-thermal energy with the fluid, and since the permutation keeps the equilibrium distribution of the populations, the
-fluctuations next to it are those of the bulk at every distance (`docs/validation.md`, Walls and open faces,
-Fluctuations next to the walls). A wall that forgot what arrives and emitted new fluctuations at a temperature of
-its own ($`\alpha = 1`$, like the diffuse re-emission of Maxwell, or a partial accommodation $`0 < \alpha < 1`$) would
-give the same equilibrium with the single temperature of the force. It would differ only in the correlations of the
-populations over the step from the fluid node to the wall and back, since the ghost modes relax with rate 1 in every
-collision, and it would matter only for walls at a temperature different from that of the fluid, which the force
-does not have. The plugin therefore has no accommodation parameter: its bounce-back walls are those with
-$`\alpha = 0`$. The regularized walls of section 1, and the open faces, rebuild the populations that come from the
-solid nodes (or from beyond the face) with a random part drawn on purpose and with the stress of $`\mathbf x`$
-(below).
+and adds no independent noise of its own, while the velocity stays no-slip. Since the permutation preserves, within
+the linearized model, the equilibrium covariance of the populations (variance $`\mu\rho w_q`$ for each, with
+$`w_q = w_{\bar q}`$), the fluctuations next to the wall are those of the bulk at every distance
+(`docs/validation.md`, Walls and open faces, Fluctuations next to the walls). The fluid of the plugin is isothermal:
+the temperature enters only through the amplitude of the noise, and the walls have no temperature and no energy
+balance of their own. The absence of an independent noise at the wall is therefore a property of the populations
+returned by the bounce-back, not a thermal accommodation coefficient, which in kinetic theory describes how far the
+molecules re-emitted by a surface take its temperature, and which this model does not define. The plugin has no
+parameter for a noise or a temperature of the walls. The regularized walls of section 1, and the open faces, rebuild
+the populations that come from the solid nodes (or from beyond the face) with a random part drawn on purpose and
+with the stress of $`\mathbf x`$ (below).
 
 **Walls and faces with a fluctuating fluid** (version 0.5.0). The populations that a boundary node $`\mathbf x`$
 rebuilds (section 1) are those of a node beyond the boundary, so with a fluctuating fluid they take a random part
@@ -1622,9 +1641,10 @@ density varies it misses a linear velocity field by the second moment of the ker
 $`(\partial\rho)(\partial u)/\rho`$, and it is no longer the transpose of the spreading, which the
 fluctuation-dissipation balance below requires.
 
-**Momentum and angular momentum.** The weights sum to one, so the nodes receive $`-\mathbf F_k`$ in total, and the
-total momentum of particles, fluid and walls is conserved exactly, as with the nearest node. The first moment of the
-weights vanishes, so the spread reaction has no torque about the particle,
+**Momentum and angular momentum.** The weights sum to one, so the nodes receive $`-\mathbf F_k`$ in total: the
+fluid nodes of the stencil lose the momentum that the particle gains, apart from the share of its solid nodes, whose
+reaction $`-\xi_j\mathbf F_k`$ is transferred to the walls (`getWallForce()`), as with the nearest node. The first
+moment of the weights vanishes, so the spread reaction has no torque about the particle,
 $`\sum_j \xi_j\,(\mathbf x_j - \mathbf X)\times(-\mathbf F) = 0`$: the coupling exerts no net torque, and the
 angular momentum $`\mathbf X\times\mathbf F`$ that the particle gains is the one that the fluid loses. With the
 nearest node the reaction acts at a node up to
