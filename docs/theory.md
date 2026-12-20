@@ -582,7 +582,7 @@ platforms agree to rounding.
 
 **Walls.** A coupled particle whose nearest node is solid has entered a wall.
 - At the start of the step (`updateContextState()`, where OpenMM's `AndersenThermostat` also changes velocities)
-  every component of its velocity is reversed, as for a no-slip wall, if the particle moves into the wall:
+  every component of its velocity is reversed if the particle moves into the wall:
   $`\mathbf v\cdot\mathbf n > 0`$.
 - $`\mathbf n`$ is the gradient of the solid indicator (1 at solid nodes, 0 at fluid nodes), interpolated
   trilinearly between the eight nodes of the lattice cell that contains the particle. It points from the

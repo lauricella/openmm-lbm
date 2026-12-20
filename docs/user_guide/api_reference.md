@@ -508,7 +508,7 @@ temperature, and the fluid at that node (or at those nodes, with the same weight
   evaluations do not change the run. Before the first step the coupling forces are zero. The energy of the
   coupling is zero.
 - **Walls.** A coupled particle whose nearest node is solid and that moves into the wall has every
-  component of its velocity reversed at the start of the step, as for a no-slip wall. A particle that
+  component of its velocity reversed at the start of the step. A particle that
   already moves out of the wall keeps its velocity. Uncoupled particles do not see the walls. A repulsive potential
   can keep the particles off the walls and the open faces
   ([a wall potential for the particles](#a-wall-potential-for-the-particles)).
