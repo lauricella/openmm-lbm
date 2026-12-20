@@ -73,8 +73,8 @@ $`\sum_i H^{(2)}(\mathbf c_i)\, f_i^{\mathrm{eq}}(\rho, \mathbf j/\rho) =
 so that this $`\Pi^{\mathrm{neq}}`$ is that coefficient minus $`\mathbf F\mathbf F/(4\rho)`$. The difference is
 quadratic in the force: it changes the post-collision second moment by $`-(1 - \omega)\,\mathbf F\mathbf F/(4\rho)`$
 and leaves the zeroth and first moments of the collision unchanged. These identities were checked in exact rational
-arithmetic on the D3Q19 lattice, with random populations off equilibrium and random forces. In $`\Pi^{\mathrm{neq}}`$ the $`-c_s^2 I`$ part
-of $`H^{(2)}`$ does not contribute, because the equilibrium has the same density as the populations and
+arithmetic on the D3Q19 lattice, with random populations off equilibrium and random forces. In
+$`\Pi^{\mathrm{neq}}`$ the $`-c_s^2 I`$ part of $`H^{(2)}`$ does not contribute, because the equilibrium has the same density as the populations and
 $`\sum_i (f_i - f_i^{\mathrm{eq}}) = 0`$: $`\Pi^{\mathrm{neq}}`$ is also the plain second moment of
 $`f - f^{\mathrm{eq}}`$. The plugin sums $`H^{(2)}(\mathbf c_i)\,(f_i - f_i^{\mathrm{eq}})`$ with the whole polynomial;
 the two sums differ only by rounding.
