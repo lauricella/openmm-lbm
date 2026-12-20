@@ -31,6 +31,12 @@ versions the API may still change.
   statement that the regularized walls solve a Couette flow exactly for every $`\tau`$ is removed.
 - The reflection of a coupled particle at a wall reverses every component of its velocity, no longer described "as
   for a no-slip wall" (`docs/theory.md` section 2, `docs/user_guide/api_reference.md`).
+- `docs/theory.md` section 1, How the plugin computes the non-equilibrium stress: the stress computed with the
+  equilibrium at the unshifted velocity no longer "holds the half forcing"; the terms linear in the force cancel
+  between the shifted equilibrium and half the source term, and the two stresses differ by
+  $`\mathbf F\mathbf F/(4\rho)`$, a difference that leaves the zeroth and first moments of the collision unchanged.
+  The definition of the non-equilibrium stress is described as including the second Hermite moment of half the source
+  term.
 - `docs/theory.md` section 1: the second kernel of the fluid update also reads the force density of the node and,
   with a fluctuating fluid, its random numbers; the removal of the fluid momentum and the coupling of the particles
   run between the two kernels; the plugin computes the non-equilibrium stress with the whole second-order Hermite

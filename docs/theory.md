@@ -49,8 +49,8 @@ where:
   $`H^{(2)}(\mathbf c) = \mathbf c\,\mathbf c - c_s^2 I`$. In $`f^{\mathrm{neq,reg}}`$ the $`-c_s^2 I`$ part gives the
   term $`-c_s^2\,\mathrm{tr}(\Pi^{\mathrm{neq}})`$, without which $`f^{\mathrm{neq,reg}}`$ would carry mass.
 
-**Half of the forcing is in the non-equilibrium stress.** Because $`f^{\mathrm{neq}}`$ contains $`\tfrac12 S_i`$,
-$`\Pi^{\mathrm{neq}}`$ holds half of the second moment of the forcing,
+**The definition of $`\Pi^{\mathrm{neq}}`$ includes the second Hermite moment of $`\tfrac12 S_i`$.** Because
+$`f^{\mathrm{neq}}`$ contains $`\tfrac12 S_i`$, $`\Pi^{\mathrm{neq}}`$ holds half of the second moment of the forcing,
 $`\sum_i H^{(2)}(\mathbf c_i)\, S_i = \mathbf u^{*}\mathbf F + \mathbf F\mathbf u^{*}`$. In the second moment of the
 update the forcing then enters with $`(1 - \omega)/2 + 1/2 = 1 - \omega/2`$, the weight of the BGK form [2], and the
 regularized update has the same density, momentum and second moment as the BGK update. Without the half forcing in
@@ -66,13 +66,14 @@ equilibrium at the unshifted velocity:
 \Pi^{\mathrm{neq}} = \sum_i H^{(2)}(\mathbf c_i)\,\bigl(f_i - f_i^{\mathrm{eq}}(\rho, \mathbf j/\rho)\bigr).
 ```
 
-This already holds the half forcing: since
+The terms linear in $`\mathbf F`$ cancel between the shifted equilibrium and $`\tfrac12 S_i`$ in the coefficient
+defined above, since
 $`\sum_i H^{(2)}(\mathbf c_i)\, f_i^{\mathrm{eq}}(\rho, \mathbf j/\rho) =
 \sum_i H^{(2)}(\mathbf c_i)\bigl(f_i^{\mathrm{eq}}(\rho, \mathbf u^{*}) - \tfrac12 S_i\bigr) + \mathbf F\mathbf F/(4\rho)`$,
-this $`\Pi^{\mathrm{neq}}`$ is the coefficient defined above minus $`\mathbf F\mathbf F/(4\rho)`$. The difference is
+so that this $`\Pi^{\mathrm{neq}}`$ is that coefficient minus $`\mathbf F\mathbf F/(4\rho)`$. The difference is
 quadratic in the force: it changes the post-collision second moment by $`-(1 - \omega)\,\mathbf F\mathbf F/(4\rho)`$
-and leaves density and momentum unchanged. These identities were checked in exact rational arithmetic on the D3Q19
-lattice, with random populations off equilibrium and random forces. In $`\Pi^{\mathrm{neq}}`$ the $`-c_s^2 I`$ part
+and leaves the zeroth and first moments of the collision unchanged. These identities were checked in exact rational
+arithmetic on the D3Q19 lattice, with random populations off equilibrium and random forces. In $`\Pi^{\mathrm{neq}}`$ the $`-c_s^2 I`$ part
 of $`H^{(2)}`$ does not contribute, because the equilibrium has the same density as the populations and
 $`\sum_i (f_i - f_i^{\mathrm{eq}}) = 0`$: $`\Pi^{\mathrm{neq}}`$ is also the plain second moment of
 $`f - f^{\mathrm{eq}}`$. The plugin sums $`H^{(2)}(\mathbf c_i)\,(f_i - f_i^{\mathrm{eq}})`$ with the whole polynomial;
