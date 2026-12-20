@@ -21,6 +21,14 @@ versions the API may still change.
   isothermal model does not define (also in `docs/user_guide/api_reference.md`, wall schemes).
 - The thermal equilibrium of the fluid next to the walls is exact within the linearized model (`docs/theory.md`,
   section 1, `docs/user_guide/api_reference.md`, wall schemes, the documentation of `BounceBack` in `LBMForce.h`).
+- `docs/theory.md` section 1, Regularized walls: the reconstruction shared by the regularized walls and the open faces
+  extends the thread-safe boundary condition of Montessori et al. (2024) and Lauricella et al. (2025), given in its
+  general Hermite form by eq. A5 of the appendix of the latter. The section separates what comes from it (the
+  equilibrium at the imposed values, the extrapolated non-equilibrium part in its Hermite projection, the
+  reconstruction of the unknown populations alone) from what the plugin adds (the Guo term, the random part,
+  $`\rho_b`$ from the mass balance, the treatment of the `Velocity` and `Density` faces), states that the Hermite sum
+  of eq. A5 is truncated at the second order, and that the halfway bounce-back does not belong to this family. The
+  statement that the regularized walls solve a Couette flow exactly for every $`\tau`$ is removed.
 - `docs/theory.md` section 1: the second kernel of the fluid update also reads the force density of the node and,
   with a fluctuating fluid, its random numbers; the removal of the fluid momentum and the coupling of the particles
   run between the two kernels; the plugin computes the non-equilibrium stress with the whole second-order Hermite

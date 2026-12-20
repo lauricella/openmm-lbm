@@ -214,18 +214,28 @@ rest placed on the solid node.
   $`\mathbf x`$, drawn for $`\mathbf x`$ before the mass balance below, and correlated with the
   random part of the collision of $`\mathbf x`$ (section 7). The known populations
   of $`\mathbf x`$, and its collision, are those of any fluid node.
-- This is the thread-safe boundary condition of Lauricella et al. [24] (appendix, eqs. A4 and A5; introduced in
-  [25]): the non-equilibrium extrapolation of Guo, Zheng and Shi [26], in which a node on the boundary sends into the
-  fluid the equilibrium at the imposed values plus $`(1 - \omega)`$ times the non-equilibrium part of the neighbouring
-  fluid node (their eqs. 9, 20 and 21), here applied after the streaming by the fluid node $`\mathbf x`$ itself, which
-  rebuilds the populations it receives from the solid nodes, with its own non-equilibrium part rebuilt from its stress
-  by Hermite projection instead of the whole $`f - f^{\mathrm{eq}}`$. Here it also carries the Guo term of the body
-  force and, with a fluctuating fluid, a random part, and only the unknown populations are rebuilt, with $`\rho_b`$
-  from the mass balance below instead of the density of the fluid node taken in [26]. Like the other schemes of this
-  family (wet-node schemes, section 5.3.4 of [11]) it puts the boundary on the node where the imposed values are
-  taken.
-  Since it copies the non-equilibrium stress of $`\mathbf x`$ to that node, it solves a Couette flow, whose stress is
-  uniform, exactly for every $`\tau`$, and a Poiseuille flow exactly only at $`\tau = 1`$ (below).
+- This reconstruction, shared by the regularized walls and the open faces (below), extends the thread-safe boundary
+  condition of Montessori et al. [25] and Lauricella et al. [24], given in its general Hermite form by eq. A5 of the
+  appendix of [24] (the Hermite form of their eq. A4): the non-equilibrium extrapolation of Guo, Zheng and Shi [26],
+  in which a node on the boundary sends into the fluid the equilibrium at the imposed values plus $`(1 - \omega)`$
+  times the non-equilibrium part of the neighbouring fluid node (their eqs. 9, 20 and 21), with that non-equilibrium
+  part rebuilt by Hermite projection from the moments of the fluid node instead of the whole
+  $`f - f^{\mathrm{eq}}`$, and only for the unknown populations. Eq. A5 sums the non-equilibrium Hermite terms over
+  their orders, and the D3Q27 model of [24] keeps them up to the third order; here the sum is truncated at the second
+  order, the term of $`\Pi^{\mathrm{neq}}`$, as in the collision (above). The plugin applies it after the streaming at
+  the fluid node $`\mathbf x`$ itself, the neighbouring fluid node of eq. A5, which rebuilds the populations it
+  receives from the solid nodes with its own stress.
+  - From the thread-safe condition come the equilibrium at the imposed values, the extrapolated non-equilibrium part
+    in its Hermite projection and the reconstruction of the unknown populations alone.
+  - The plugin adds the Guo term of the body force, the random part of a fluctuating fluid (section 7), $`\rho_b`$
+    from the mass balance below instead of the density of the fluid node taken in [26] (the walls then conserve the
+    mass exactly), and on the open faces the mass balance with the inflow of the `Velocity` faces and the velocity of
+    the `Density` faces, along the face that of $`\mathbf x`$ and across it filtered in time (Open faces, below).
+
+  Like the other schemes of this family (wet-node schemes, section 5.3.4 of [11]) it puts the boundary on the node
+  where the imposed values are taken. A Poiseuille flow is exact only at $`\tau = 1`$, where the stress copied from
+  $`\mathbf x`$ is multiplied by $`1 - \omega = 0`$ (below). The halfway bounce-back, also local and thread-safe,
+  does not belong to this family: it returns the populations sent into the walls and rebuilds none.
 - The density $`\rho_b`$ follows from the mass balance of the rebuilt links: their populations carry, in total, the
   mass that $`\mathbf x`$ sent into the solid nodes in this streaming (stored in the solid node
   $`\mathbf x - \mathbf c_q`$, direction opposite to $`q`$). The mass of the fluid is therefore conserved exactly,
