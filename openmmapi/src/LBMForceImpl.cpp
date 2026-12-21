@@ -277,13 +277,42 @@ void LBMForceImpl::initialize(ContextImpl& context) {
              << "lattice." << endl;
 
     // The explicit drag multiplies the velocity of a particle relative to the fluid by 1 - gamma*dt in one step
-    // (docs/theory.md, section 2).  The centred drag is stable for any friction.
+    // (docs/theory.md, section 2).  In a fluid that does not respond the relative velocity changes sign at every step
+    // for gamma*dt > 1 and grows without bound for gamma*dt > 2 (at gamma*dt = 2 the deterministic motion keeps its
+    // amplitude).  The centred drag is stable for any friction.
 
     double gammaDt = lattice.friction*lattice.dt;
     if (warn && !lattice.particles.empty() && lattice.dragScheme == LBMForce::Explicit && gammaDt > 1.0)
         cerr << "Warning: LBMForce: friction*dt = " << gammaDt << " > 1: with the explicit drag the velocity of a "
-             << "particle relative to the fluid changes sign at every step" << (gammaDt >= 2.0 ? ", and grows without "
-             "bound since friction*dt >= 2" : "") << ". Reduce the friction or the time step." << endl;
+             << "particle relative to the fluid changes sign at every step" << (gammaDt > 2.0 ? ", and in a fluid "
+             "that does not respond it grows without bound since friction*dt > 2" : "") << ". Reduce the friction or "
+             << "the time step, or use the Centered drag scheme." << endl;
+
+    // The fluid of the node responds within the step too.  Linearized around a fluid at rest, with the particles at
+    // fixed positions, periodic boundaries and bounce-back walls, the step is stable for
+    // gamma*dt*(1 + lambda_max(B)) < 2, B_kl = sqrt(m_k m_l)/m_c sum_j xi_kj xi_lj over all the coupled particles,
+    // xi_kj being the weight of node j in the stencil of particle k (docs/theory.md, section 2, Stability of the
+    // explicit drag).  The warning uses the heaviest coupled particle alone, 2/(1 + K_max m/m_c), with K_max the
+    // largest self weight sum_j xi_j^2 of the stencil: 1 for the nearest node and, at a node, for the trilinear and
+    // Keys stencils, and 1/8 everywhere for the three-point stencil.  Particles that share nodes can lower the limit,
+    // so staying below the limit of the warning does not guarantee stability.
+
+    if (warn && !lattice.particles.empty() && lattice.dragScheme == LBMForce::Explicit) {
+        double cellMass = lattice.density*lattice.dx*lattice.dx*lattice.dx;
+        double maxMass = 0;
+        for (int particle : lattice.particles)
+            maxMass = max(maxMass, context.getSystem().getParticleMass(particle));
+        double maxSelfWeight = (lattice.interpolationStencil == LBMForce::ThreePoint ? 0.125 : 1.0);
+        double limit = 2.0/(1.0 + maxSelfWeight*maxMass/cellMass);
+        if (gammaDt >= limit)
+            cerr << "Warning: LBMForce: friction*dt = " << gammaDt << " reaches or exceeds 2/(1 + K m/m_c) = " << limit
+                 << ", the stability limit of the explicit drag for the heaviest coupled particle alone with its cell "
+                 << "(m = " << maxMass << " Da, m_c = " << cellMass << " Da the mass of fluid in a cell, K = "
+                 << maxSelfWeight << " the largest self weight of the interpolation stencil). In this range the "
+                 << "explicit drag may become unstable, all the more with several particles sharing nodes, and it has "
+                 << "not been validated: prefer the Centered drag scheme (LBMForce must then be the last force of the "
+                 << "System, without virtual sites), or reduce the friction or the time step." << endl;
+    }
 
     // With the fluctuating fluid the explicit drag makes the coupled particles too hot, by about
     // gamma dt m/(2 m_c (1 + zeta y)), because it misses the response of the cell within the step; the centred drag

@@ -723,10 +723,66 @@ void testFrictionWarning(Platform& platform) {
                 throw;
             }
             cerr.rdbuf(original);
-            bool warned = (captured.str().find("friction*dt") != string::npos);
+            bool warned = (captured.str().find("> 1: with the explicit drag") != string::npos);
             ASSERT(warned == (friction*fluidDt > 1.0 && drag == LBMForce::Explicit));
+            if (warned)
+                ASSERT(captured.str().find("or use the Centered drag scheme") != string::npos);
             delete system;
         }
+}
+
+/**
+ * A warning is printed when, with the explicit drag, friction*dt reaches or exceeds 2/(1 + K m/m_c), the stability
+ * limit of the heaviest coupled particle alone with its cell, K being the largest self weight of the stencil: 1 for
+ * the nearest node, the trilinear and the Keys stencils, 1/8 for the three-point stencil.  With m_c = 75.3 Da the
+ * limit is 0.859 for 100 Da and 0.140 for 1000 Da (0.752 with the three-point stencil).  Uncoupled particles do not
+ * count, and the centred drag prints no warning.
+ */
+void testDragStabilityWarning(Platform& platform) {
+    struct Case {
+        double mass, friction;
+        LBMForce::InterpolationStencil stencil;
+        LBMForce::DragScheme drag;
+        bool heavyUncoupled, expected;
+    };
+    Case cases[] = {
+        {100.0, 50.0, LBMForce::NearestNode, LBMForce::Explicit, false, false},     // 0.5 < 0.859
+        {100.0, 90.0, LBMForce::NearestNode, LBMForce::Explicit, false, true},      // 0.9 >= 0.859, below 1
+        {1000.0, 10.0, LBMForce::NearestNode, LBMForce::Explicit, false, false},    // 0.1 < 0.140
+        {1000.0, 30.0, LBMForce::NearestNode, LBMForce::Explicit, false, true},     // 0.3 >= 0.140
+        {1000.0, 30.0, LBMForce::Trilinear, LBMForce::Explicit, false, true},       // K = 1 at a node
+        {1000.0, 30.0, LBMForce::Keys, LBMForce::Explicit, false, true},            // K = 1 at a node
+        {1000.0, 30.0, LBMForce::ThreePoint, LBMForce::Explicit, false, false},     // 0.3 < 0.752
+        {1000.0, 80.0, LBMForce::ThreePoint, LBMForce::Explicit, false, true},      // 0.8 >= 0.752
+        {1000.0, 30.0, LBMForce::NearestNode, LBMForce::Centered, false, false},
+        {100.0, 30.0, LBMForce::NearestNode, LBMForce::Explicit, true, false}       // 1000 Da particle not coupled
+    };
+    for (const Case& c : cases) {
+        LBMForce* force;
+        System* system = createCoupledSystem(force, 2, c.friction, 0.0, vector<int>{0});
+        system->setParticleMass(0, c.mass);
+        system->setParticleMass(1, c.heavyUncoupled ? 1000.0 : c.mass);
+        if (!c.heavyUncoupled)
+            force->addParticle(1);
+        force->setInterpolationStencil(c.stencil);
+        force->setDragScheme(c.drag);
+        VerletIntegrator integrator(fluidDt);
+        stringstream captured;
+        streambuf* original = cerr.rdbuf(captured.rdbuf());
+        try {
+            Context context(*system, integrator, platform);
+        }
+        catch (...) {
+            cerr.rdbuf(original);
+            throw;
+        }
+        cerr.rdbuf(original);
+        bool warned = (captured.str().find("reaches or exceeds 2/(1 + K m/m_c)") != string::npos);
+        ASSERT(warned == c.expected);
+        if (warned)
+            ASSERT(captured.str().find("prefer the Centered drag scheme") != string::npos);
+        delete system;
+    }
 }
 
 void runCouplingTests(Platform& platform) {
@@ -749,5 +805,6 @@ void runCouplingTests(Platform& platform) {
     testCheckpointMismatch(platform);
     testEquipartition(platform);
     testFrictionWarning(platform);
+    testDragStabilityWarning(platform);
     testSelfMobilityWarning(platform);
 }
