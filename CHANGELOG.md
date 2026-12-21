@@ -3,7 +3,15 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## Unreleased
+## 0.6.11 (2026-12-21)
+
+A warning when the explicit drag reaches the stability limit of the heaviest coupled particle alone with its cell,
+below $`\gamma\Delta t = 1`$, the linear stability of the explicit drag in the documentation with a script that
+reproduces its thresholds, and a revision of the documentation: the momentum balance with the walls, the origin of
+the regularized walls and open faces in the thread-safe boundary condition, and the non-equilibrium stress computed
+before the forces. Apart from the warnings printed when a Context is created, the C++ code of the plugin computes
+what version 0.6.10 computed, and its comments and documentation strings are corrected where the documentation
+was.
 
 ### Added
 - A warning when, with the explicit drag, $`\gamma\Delta t`$ reaches or exceeds $`2/(1 + K m/m_c)`$, the stability

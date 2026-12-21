@@ -3,11 +3,17 @@ OpenMM plugin coupling molecular dynamics to a thread-safe lattice Boltzmann flu
 forcing) for coarse-grained simulations with hydrodynamics. Particles exchange friction and thermal noise with the
 fluid. Native OpenMM plugin with Reference, CUDA, OpenCL and HIP platforms.
 
-**Version 0.6.10 (2026-12-14).** The fluid, solid walls (bounce-back or regularized), open faces with an imposed
+**Version 0.6.11 (2026-12-21).** The fluid, solid walls (bounce-back or regularized), open faces with an imposed
 velocity, density or both, thermal fluctuations of the fluid and the particle-fluid coupling, with the explicit or the
 centred drag, at the nearest node or through an interpolation stencil, run on all platforms (Reference, CUDA, OpenCL,
 HIP), with one domain or with the lattice divided over MPI ranks, one GPU per rank ([running on several
 GPUs](docs/user_guide/parallel.md)); the platforms agree with each other.
+Version 0.6.11 warns when the explicit drag reaches the stability limit of the heaviest coupled particle alone
+with its cell, below `friction*dt = 1`, and recommends the centred drag
+([troubleshooting](docs/user_guide/troubleshooting.md#error-messages)), and its documentation gives the linear
+stability of the explicit drag, the momentum balance with the walls and the origin of the regularized walls and
+open faces in the thread-safe boundary condition; apart from the warnings, the C++ code of the plugin computes what
+version 0.6.10 computed.
 Version 0.6.10 runs the OPEP8 example in a Couette or a Poiseuille flow between walls (`--flow`,
 [examples](examples/README.md#opepmainpy-and-opepopep8py)), moves the walls and flows of the examples to a module of
 their own ([fluid/flow.py](examples/README.md#fluidflowpy)), documents every option and reusable function of the
@@ -80,7 +86,7 @@ CMake builds every GPU platform (`LBM_BUILD_CUDA_LIB`, `LBM_BUILD_OPENCL_LIB`, `
 the OpenMM in `OPENMM_DIR` has (its header and its library) and the system can compile, and the Python wrapper
 (`LBM_BUILD_PYTHON_WRAPPERS`) if SWIG and Python with the OpenMM module, NumPy, setuptools and pip are
 installed. It says why it leaves a part out, and ends with the list of what it builds, for example
-`-- openmm-lbm 0.6.10: platforms to build: Reference, CUDA, OpenCL; Python wrapper: yes; MPI: no`. An option set to `ON`
+`-- openmm-lbm 0.6.11: platforms to build: Reference, CUDA, OpenCL; Python wrapper: yes; MPI: no`. An option set to `ON`
 for a part that cannot be built stops `cmake` with an error. CMake also prints the version of OpenMM it found
 and stops with an error if it is older than 8.3 (it warns if it is newer than 8.6, the newest tested version).
 All the checks, options and messages are in
