@@ -595,15 +595,61 @@ platforms agree to rounding.
 - Uncoupled particles do not see the walls.
 
 **Stability of the explicit drag.** In one step the drag multiplies the velocity of a particle relative to the fluid
-by $`1 - \gamma\Delta t`$. It changes sign at every step for $`\gamma\Delta t > 1`$, and it grows without bound for
-$`\gamma\Delta t \ge 2`$. The fluid of the node responds within the step too, so heavy particles, or several
-particles at a node, become unstable at a smaller $`\gamma\Delta t`$, between the bound $`2/(1 + M/m_c)`$ of a closed
-cell with particles of total mass $`M`$ (Which velocity has the right temperature, below) and 2. Measured on the
-Reference platform ($`\tau = 0.62`$, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ = 0.01 ps, $`T = 0`$, particles at one node,
-$`8^3`$ and $`16^3`$ nodes): about 1.4 for one particle of 100 Da (closed cell 0.86), 0.3 for one of 1000 Da (0.14),
-0.6 for three particles of 130 Da (0.32) and 0.5 for four (0.25). A warning is printed when a Context with coupled
-particles and the explicit drag is created with $`\gamma\Delta t > 1`$; below it no warning is printed. The centred
-drag is stable for any friction (Which velocity has the right temperature, below).
+by $`1 - \gamma\Delta t`$. In a fluid that does not respond the relative velocity changes sign at every step for
+$`\gamma\Delta t > 1`$ and grows without bound for $`\gamma\Delta t > 2`$. At $`\gamma\Delta t = 2`$ the
+deterministic motion keeps its amplitude, while the random force makes its variance grow without bound. The fluid of
+the node responds within the step too, so heavy particles, or several particles at a node, become unstable at a
+smaller $`\gamma\Delta t`$.
+- **Linear stability.** Linearize the lattice around a fluid at rest and keep the particles at fixed positions, with
+  periodic boundaries and bounce-back walls, in lattice units with masses in units of $`m_c`$. Consider the norm
+  $`\sum_{\mathrm{nodes}} c_s^2\sum_i f_i^2/w_i + \sum_k m_k v_k^2`$, in which the momentum of a node and the
+  particles count as in the kinetic energy.
+  - The regularized collision does not increase it for $`\tau \ge 1/2`$: it keeps the projections of the populations
+    on the Hermite polynomials of order 0 and 1, multiplies that on the polynomials of order 2 by $`1 - 1/\tau`$ and
+    removes the rest, and these projections are orthogonal for the scalar product weighted by $`1/w_i`$.
+  - The streaming with periodic boundaries and the bounce-back move populations between directions of equal weight,
+    so they keep it.
+  - The explicit drag, with the weight $`\xi_{kj}`$ of node $`j`$ in the stencil of particle $`k`$, multiplies the
+    modes of the particles relative to the fluid by $`1 - \gamma\Delta t\,(1 + \lambda)`$ and leaves the others
+    unchanged, $`\lambda`$ being the eigenvalues of
+    $`\displaystyle B_{kl} = \frac{\sqrt{m_k m_l}}{m_c}\sum_j \xi_{kj}\,\xi_{lj}`$, which couples the particles whose
+    stencils share nodes.
+  - The linearized step is therefore stable for $`\gamma\Delta t\,\bigl(1 + \lambda_{\max}(B)\bigr) < 2`$, a
+    sufficient condition that holds for the whole set of coupled particles. With the nearest node $`B`$ splits into
+    the particles of each node and $`\lambda_{\max} = M/m_c`$, with $`M`$ the largest total mass at a node: this is
+    the limit $`2/(1 + M/m_c)`$ of a closed cell (Which velocity has the right temperature, below).
+  - The diagonal of $`B`$ holds $`K_k m_k/m_c`$, with $`K_k = \sum_j \xi_{kj}^2`$ the self weight of particle $`k`$.
+    When no two stencils share a node, $`B`$ is diagonal and $`\lambda_{\max}(B) = \max_k K_k m_k/m_c`$, which does
+    not exceed $`K_{\max} m/m_c`$, with $`m`$ the mass of the heaviest particle and $`K_{\max}`$ the largest self
+    weight of the stencil: the limit $`2/(1 + K_{\max} m/m_c)`$, used by the warning below, then guarantees
+    stability. When particles share a node, or their stencils overlap, $`\lambda_{\max}(B)`$ can be larger and the
+    step can be unstable below that limit.
+  - The argument does not cover regularized walls, open faces, the nonlinear terms, the forces of the force field and
+    the motion of the particles.
+- **Thresholds measured** on the Reference platform ($`\tau = 0.62`$, $`\Delta x`$ = 0.5 nm, $`\Delta t`$ = 0.01 ps,
+  $`T = 0`$, particles at one node, $`8^3`$ and $`16^3`$ nodes): about 1.4 for one particle of 100 Da (closed cell
+  0.86), 0.3 for one of 1000 Da (0.14), 0.6 for three particles of 130 Da (0.32) and 0.5 for four (0.25).
+- **Thresholds of the linear model** (`devtools/explicit_drag_stability.py`: spectral radius of the operator of one
+  step on $`4^3`$ nodes, $`m_c`$ = 75.3 Da; the hypotheses are listed in the script):
+  - in the four cases measured, 1.385, 0.304, 0.636 and 0.515, in agreement with the measurements;
+  - for one particle of 1000 Da at the nearest node, where the closed cell gives 0.140: 0.252, 0.271, 0.590, 0.874
+    and 0.493 at $`\tau`$ = 0.505, 0.55, 1, 2 and 5; 0.17 to 0.24 next to a bounce-back wall ($`\tau`$ = 0.505 to
+    2); 0.140 in a channel one node wide, where the component of the momentum normal to the walls cannot leave the
+    node; 0.274 with a second particle of 1000 Da at the neighbouring node;
+  - with the trilinear stencil at the centre of a cell ($`K = 1/8`$, limit 0.752): 1.21 at $`\tau`$ = 0.62 and 1.23
+    at $`\tau = 1`$.
+
+  In no case does the threshold fall below the limit of the closed cell, which is reached in the channel. These are
+  results of the linear model; only the four cases above have been measured.
+- **Warnings**, when a Context with coupled particles and the explicit drag is created:
+  - $`\gamma\Delta t > 1`$: the relative velocity changes sign at every step;
+  - $`\gamma\Delta t \ge 2/(1 + K_{\max} m/m_c)`$, with $`m`$ the mass of the heaviest coupled particle and
+    $`K_{\max}`$ the largest self weight of the stencil: 1 for the nearest node and, for a particle at a node, for the
+    trilinear and Keys stencils, and 1/8 everywhere for the three-point stencil (section 9). In this range the
+    explicit drag may become unstable, and it has not been validated.
+
+  Both recommend the centred drag, which is stable for any friction (Which velocity has the right temperature,
+  below). Below the second limit no warning is printed, although particles that share nodes can be unstable there.
 
 **Self-mobility and relaxation time.** The mobility of a dragged particle is $`1/(m\gamma) + y`$, where $`y`$ is the
 hydrodynamic self-mobility from the fluid around its node. $`y`$ should depend only on the viscosity
@@ -754,9 +800,10 @@ cell); let $`z = \lambda\Delta t/2`$.
   the cell keeps the momentum.
 - With the explicit drag the full-step velocities are canonical and the half-step ones have $`T/(1 - z)`$; the
   closed system is stable only for $`\gamma\Delta t\,(1 + M/m_c)/2 < 1`$. In the lattice the streaming carries the
-  momentum of the node away, and the bound lies between this one, conservative in the cases measured, and that of a
-  single particle in a fluid at rest, $`\gamma\Delta t < 2`$, which is always required (Stability of the explicit
-  drag, above).
+  momentum of the node away. Linearized, with periodic boundaries and bounce-back walls, this limit with $`M`$ the
+  largest total mass at a node is a sufficient condition of stability for the nearest node, and the thresholds
+  measured and those of the linear model lie between it and the limit $`\gamma\Delta t < 2`$ of a single particle in
+  a fluid that does not respond (Stability of the explicit drag, above).
 - For a harmonic force (frequency $`w`$) both have a configurational error of order $`(w\Delta t)^2`$:
   $`\langle x^2\rangle`$ is $`1/\bigl(1 - (w\Delta t)^2/4\bigr)`$ times the exact value for the centred drag,
   $`1/\bigl(1 - (w\Delta t)^2/(2\,(2 - \gamma\Delta t))\bigr)`$ for the explicit one with the fluid at rest (a
@@ -1028,8 +1075,9 @@ range. The plugin checks both.
 **At Context creation.**
 - $`\tau > 1/2`$ holds by construction, since a viscosity that is not positive is an error.
 - A warning is printed on stderr if $`\tau`$ is outside [0.505, 2].
-- With coupled particles and the explicit drag, warnings for $`\tau > 1.7`$ (not with the three-point stencil) and
-  $`\gamma\Delta t > 1`$ (section 2),
+- With coupled particles and the explicit drag, warnings for $`\tau > 1.7`$ (not with the three-point stencil),
+  $`\gamma\Delta t > 1`$ and $`\gamma\Delta t \ge 2/(1 + K_{\max} m/m_c)`$, the stability limit of the heaviest
+  coupled particle alone with its cell (section 2, Stability of the explicit drag),
   and, with fluid fluctuations and the `EulerMaruyama` scheme at $`T > 0`$, a warning that the particles will be too hot, with
   the estimate $`\gamma\Delta t\, m/(2m_c)`$ for the heaviest one (section 7), times the self weight of the
   interpolation stencil averaged over a cell (section 9); with the centred drag, an error if

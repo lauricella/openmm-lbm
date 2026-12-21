@@ -5,7 +5,36 @@ versions the API may still change.
 
 ## Unreleased
 
+### Added
+- A warning when, with the explicit drag, $`\gamma\Delta t`$ reaches or exceeds $`2/(1 + K m/m_c)`$, the stability
+  limit of the heaviest coupled particle alone with its cell ($`m`$ its mass, $`m_c`$ the mass of fluid in a cell,
+  $`K`$ the largest self weight of the interpolation stencil: 1, or 1/8 for the three-point stencil). Heavy particles,
+  or several particles at a node, can be unstable below $`\gamma\Delta t = 1`$, where no warning was printed; the
+  warning says that the explicit drag may become unstable in a range that has not been validated and recommends the
+  centred drag. Particles that share nodes can be unstable below the limit.
+- `devtools/explicit_drag_stability.py`: the thresholds of $`\gamma\Delta t`$ of the explicit drag from the spectral
+  radius of the linearized operator of one step, compared with the limit of a closed cell (hypotheses in the script).
+
+### Changed
+- The warning for $`\gamma\Delta t > 1`$ also recommends the centred drag, and states that the relative velocity grows
+  without bound for $`\gamma\Delta t > 2`$ in a fluid that does not respond, instead of $`\gamma\Delta t \ge 2`$: at
+  $`\gamma\Delta t = 2`$ the deterministic motion keeps its amplitude.
+
+### Tests
+- `testDragStabilityWarning`: the new warning is printed at and above the limit for the nearest node, the trilinear,
+  Keys and three-point stencils, and not below it, not for uncoupled particles and not with the centred drag;
+  `testFrictionWarning` checks that the warning for $`\gamma\Delta t > 1`$ recommends the centred drag.
+
 ### Documentation
+- `docs/theory.md` section 2, Stability of the explicit drag: linearized around a fluid at rest, with the particles at
+  fixed positions, periodic boundaries and bounce-back walls, the step is stable for
+  $`\gamma\Delta t\,(1 + \lambda_{\max}(B)) < 2`$, with $`B_{kl} = \sqrt{m_k m_l}/m_c\sum_j\xi_{kj}\xi_{lj}`$ over all
+  the coupled particles. The limit of the heaviest particle alone, used by the warning, guarantees stability only
+  when the stencils do not overlap. The thresholds of the linear model are listed apart from the four measured on the
+  Reference platform, which they reproduce, and never fall below the limit of a closed cell, which is reached in a
+  channel one node wide. The limit of a closed cell is no longer described as "conservative in the cases measured".
+  Section 6, `docs/user_guide/api_reference.md` and `docs/user_guide/troubleshooting.md` list the new warning, and
+  `docs/architecture.md` the new script.
 - The momentum balance with the walls, which are fixed, replaces the statements that the total momentum of particles,
   fluid and walls is conserved: `getWallForce()` is the momentum transferred to the walls during the last lattice
   step divided by its duration, and with the removal of the fluid momentum switched off the momentum of particles and

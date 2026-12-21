@@ -80,9 +80,20 @@ With the centred drag, or with the three-point stencil, whose self-mobility stay
 step, or use a coarser lattice; see [relaxation time](lattice.md#relaxation-time).
 
 The warning `friction*dt = ... > 1` is printed on stderr when the explicit drag overshoots: the velocity of a
-particle relative to the fluid changes sign at every step, and grows without bound for
-$`\text{friction}\times\Delta t \ge 2`$. Reduce the friction or the time step, or use the centred drag
+particle relative to the fluid changes sign at every step, and in a fluid that does not respond it grows without
+bound for $`\text{friction}\times\Delta t > 2`$. Reduce the friction or the time step, or use the centred drag
 (`setDragScheme(LBMForce.Centered)`), which is stable for any friction.
+
+The warning `friction*dt = ... reaches or exceeds 2/(1 + K m/m_c) = ...` is printed on stderr when, with the
+explicit drag, $`\text{friction}\times\Delta t`$ reaches the stability limit of the heaviest coupled particle alone
+with its cell: $`m`$ is its mass, $`m_c`$ the mass of fluid in a cell and $`K`$ the largest self weight of the
+interpolation stencil (1 for the nearest node, the trilinear and the Keys stencils, 1/8 for the three-point stencil).
+The fluid of the node responds within the step, so heavy particles can be unstable below
+$`\text{friction}\times\Delta t = 1`$, and several particles at a node lower the limit further. This range has not
+been validated: prefer the centred drag (`setDragScheme(LBMForce.Centered)`), or reduce the friction or the time
+step. Below the limit the explicit drag of a particle that shares no node with others is stable in the linearized
+model of [theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms) (Stability of the explicit
+drag), with periodic boundaries and bounce-back walls.
 
 The warning `with fluid fluctuations the explicit drag makes the coupled particles hotter than the set
 temperature, by about friction*dt*m/(2 m_c) = ...%` is printed on stderr when fluid fluctuations are switched on

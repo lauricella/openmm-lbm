@@ -513,8 +513,14 @@ temperature, and the fluid at that node (or at those nodes, with the same weight
   can keep the particles off the walls and the open faces
   ([a wall potential for the particles](#a-wall-potential-for-the-particles)).
 - **Stability.** With the explicit drag (the default), in one step the drag multiplies the velocity of a particle
-  relative to the fluid by $`1 - \gamma\Delta t`$. A warning is printed when $`\gamma\Delta t > 1`$, and the motion
-  is unstable for $`\gamma\Delta t \ge 2`$. The centred drag is stable for any friction and prints no warning.
+  relative to the fluid by $`1 - \gamma\Delta t`$. A warning is printed when $`\gamma\Delta t > 1`$, and in a fluid
+  that does not respond the motion is unstable for $`\gamma\Delta t > 2`$. Since the fluid of the node responds too,
+  heavy particles, or several particles at a node, can be unstable at a smaller $`\gamma\Delta t`$: a second warning
+  is printed when $`\gamma\Delta t \ge 2/(1 + K_{\max} m/m_c)`$, with $`m`$ the mass of the heaviest coupled particle,
+  $`m_c`$ the mass of fluid in a cell and $`K_{\max}`$ the largest self weight of the stencil (1, or 1/8 for the
+  three-point stencil). Particles that share nodes can be unstable below this limit
+  ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms), Stability of the explicit
+  drag). The centred drag is stable for any friction and prints no warning.
 - **Temperature.** The temperature that OpenMM reports for the System (`StateDataReporter`, the kinetic
   energy of a State) is that of the full step. With the explicit drag it is the temperature of the coupled
   particles ([temperature example](examples.md#temperature-of-coupled-particles)); with the centred drag
@@ -596,8 +602,9 @@ Time discretization of the drag
 ([theory.md](../theory.md#2-particle-fluid-coupling-implemented-on-all-platforms), Drag schemes):
 - `LBMForce.Explicit`, the default: the drag compares the velocity of the particle half a step before the force with
   that of the fluid before the force. The temperature that `StateDataReporter` reports is right. The velocity of a
-  particle relative to the fluid changes sign at every step for $`\gamma\Delta t > 1`$ and grows without bound for
-  $`\gamma\Delta t \ge 2`$.
+  particle relative to the fluid changes sign at every step for $`\gamma\Delta t > 1`$, and in a fluid that does not
+  respond it grows without bound for $`\gamma\Delta t > 2`$. Heavy particles, or several particles at a node, can be
+  unstable already for $`\gamma\Delta t \ge 2/(1 + K_{\max} m/m_c)`$, where a warning is printed.
 - `LBMForce.Centered`: the drag compares the velocities of particle and fluid at the time of the force, and
   is solved exactly for all the particles of a node. It is stable for any friction. The velocities of the
   State have the right temperature, while `StateDataReporter` reports a lower one; use
@@ -1041,7 +1048,8 @@ Invalid settings raise a Python `Exception` with the messages listed in
 [troubleshooting](troubleshooting.md#error-messages), most of them when the Context is created (for example open
 faces with the removal of the fluid momentum, or a single open face on an axis). Some conditions only print a
 warning on stderr: a relaxation time outside [0.505, 2]; with coupled particles and the explicit drag,
-$`\tau > 1.7`$ (not with the three-point stencil), $`\gamma\Delta t > 1`$, and fluid fluctuations with the
+$`\tau > 1.7`$ (not with the three-point stencil), $`\gamma\Delta t > 1`$,
+$`\gamma\Delta t \ge 2/(1 + K_{\max} m/m_c)`$ (the explicit drag may become unstable), and fluid fluctuations with the
 `EulerMaruyama` scheme at a temperature and friction above zero (the particles are then too hot); fluctuations of the
 fluid larger than those validated, $`k_BT`$ above 1/3000 in lattice units
 ([`setFluidFluctuations()`](#setfluidfluctuationsfluctuations-getfluidfluctuations)); and, with fluid fluctuations,
