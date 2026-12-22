@@ -3,7 +3,7 @@
 All notable changes to openmm-lbm are recorded here. Versions follow semantic versioning; in the 0.x
 versions the API may still change.
 
-## 0.6.11 (2026-12-21)
+## 0.6.11 (2026-12-22)
 
 A warning when the explicit drag reaches the stability limit of the heaviest coupled particle alone with its cell,
 below $`\gamma\Delta t = 1`$, the linear stability of the explicit drag in the documentation with a script that
